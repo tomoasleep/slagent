@@ -15,6 +15,11 @@ class FakeSlackApi implements SlackApi {
   async updateMessage(msg: { channel: string; ts: string; text: string; blocks: unknown[] }) {
     this.updated.push(msg);
   }
+
+  opened: { triggerId: string; view: unknown }[] = [];
+  async openView(args: { triggerId: string; view: unknown }) {
+    this.opened.push(args);
+  }
 }
 
 const setup = (allowedUsers = ["U_OK"]) => {
@@ -165,3 +170,85 @@ describe("Questions", () => {
     expect(slack.updated[0]?.blocks.some((b) => (b as { type: string }).type === "actions")).toBe(false);
   });
 });
+
+describe("Questions with free-text input", () => {
+  const askInput = (questions: Questions) =>
+    questions.ask({ channel: "C1", text: "why?", choices: [], input: "Reason" });
+
+  const clickInput = (questions: Questions, slack: FakeSlackApi, user: string) => {
+    const block = (slack.posted[0]?.blocks as { type: string; block_id?: string; elements?: { action_id: string }[] }[]).find(
+      (b) => b.type === "actions",
+    );
+    return questions.handleInteraction({
+      type: "block_actions",
+      user: { id: user },
+      trigger_id: "trigger-1",
+      actions: [{ block_id: block?.block_id, action_id: block?.elements?.[0]?.action_id }],
+    });
+  };
+
+  const submit = (questions: Questions, id: string, user: string, value: string) =>
+    questions.handleInteraction({
+      type: "view_submission",
+      user: { id: user },
+      view: {
+        callback_id: "slagent_input",
+        private_metadata: id,
+        state: { values: { answer: { value: { type: "plain_text_input", value } } } },
+      },
+    } as never);
+
+  test("ask posts a button that opens the input", async () => {
+    const { slack, questions } = setup();
+    await askInput(questions);
+
+    const actions = slack.posted[0]?.blocks.find((b) => (b as { type: string }).type === "actions");
+    expect(actions).toMatchObject({
+      elements: [{ type: "button", action_id: "input", text: { type: "plain_text", text: "Reason" } }],
+    });
+  });
+
+  test("the button opens a modal for the question", async () => {
+    const { slack, questions } = setup();
+    const { id } = await askInput(questions);
+
+    await clickInput(questions, slack, "U_OK");
+
+    expect(slack.opened).toHaveLength(1);
+    expect(slack.opened[0]).toMatchObject({
+      triggerId: "trigger-1",
+      view: { type: "modal", callback_id: "slagent_input", private_metadata: id },
+    });
+    expect(JSON.stringify(slack.opened[0]?.view)).toContain("Reason");
+    expect(questions.get(id)?.status).toBe("pending");
+  });
+
+  test("the button does nothing for users who may not answer", async () => {
+    const { slack, questions } = setup();
+    await askInput(questions);
+
+    await clickInput(questions, slack, "U_STRANGER");
+
+    expect(slack.opened).toEqual([]);
+  });
+
+  test("submitting the modal answers with the text and closes the message", async () => {
+    const { slack, questions } = setup();
+    const { id } = await askInput(questions);
+
+    await submit(questions, id, "U_OK", "because");
+
+    expect(questions.get(id)).toMatchObject({ status: "answered", answer: { value: "because", user: "U_OK" } });
+    expect(JSON.stringify(slack.updated[0]?.blocks)).toContain("because");
+  });
+
+  test("a submission from a user who may not answer is ignored", async () => {
+    const { questions } = setup();
+    const { id } = await askInput(questions);
+
+    await submit(questions, id, "U_STRANGER", "because");
+
+    expect(questions.get(id)?.status).toBe("pending");
+  });
+});
+

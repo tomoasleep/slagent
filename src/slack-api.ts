@@ -10,6 +10,7 @@ type PostMessage = (msg: {
 export interface SlackApi {
   postMessage: PostMessage;
   updateMessage(msg: { channel: string; ts: string; text: string; blocks: unknown[] }): Promise<void>;
+  openView(args: { triggerId: string; view: unknown }): Promise<void>;
 }
 
 export interface SessionApi {
@@ -47,6 +48,10 @@ export class WebSlackApi implements SlackApi, SessionApi {
 
   async updateMessage(msg: { channel: string; ts: string; text: string; blocks: unknown[] }) {
     await this.client.chat.update({ channel: msg.channel, ts: msg.ts, text: msg.text, blocks: msg.blocks as never });
+  }
+
+  async openView(args: { triggerId: string; view: unknown }) {
+    await this.client.views.open({ trigger_id: args.triggerId, view: args.view as never });
   }
 
   async setSessionStatus(args: { channel: string; threadTs: string; status: string; title?: string; initiator?: string }) {

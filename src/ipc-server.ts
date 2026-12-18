@@ -1,6 +1,7 @@
 import { rmSync } from "node:fs";
 import { createServer, request, type IncomingMessage, type ServerResponse } from "node:http";
-import { toOutput } from "./output.ts";
+import type { Events } from "./events.ts";
+import { toEventOutput, toOutput } from "./output.ts";
 import type { AskInput, Questions } from "./questions.ts";
 
 export interface IpcServer {
@@ -30,9 +31,18 @@ const sendJson = (res: ServerResponse, status: number, body: unknown) => {
 const respond = (res: ServerResponse, id: string, question: Parameters<typeof toOutput>[0] | undefined) =>
   question ? sendJson(res, 200, toOutput(question)) : sendJson(res, 404, { error: `question not found: ${id}` });
 
-const route = async (questions: Questions, req: IncomingMessage, res: ServerResponse) => {
+const routeEvents = async (events: Events, url: URL, res: ServerResponse) => {
+  const rawSince = url.searchParams.get("since");
+  const since = rawSince === null ? events.latestCursor() : Number(rawSince);
+  const waitMs = Number(url.searchParams.get("wait_ms") ?? 0);
+  const found = waitMs > 0 ? await events.wait(since, waitMs) : events.list(since);
+  sendJson(res, 200, { events: found.map(toEventOutput), cursor: found.at(-1)?.cursor ?? since });
+};
+
+const route = async (questions: Questions, events: Events, req: IncomingMessage, res: ServerResponse) => {
   const url = new URL(req.url ?? "/", "http://slagent");
   const [, resource, rawId, action] = url.pathname.split("/");
+  if (resource === "events" && req.method === "GET") return routeEvents(events, url, res);
   if (resource !== "questions") return sendJson(res, 404, { error: `not found: ${url.pathname}` });
 
   if (rawId === undefined) {
@@ -50,16 +60,18 @@ const route = async (questions: Questions, req: IncomingMessage, res: ServerResp
 
 export const startIpcServer = async ({
   questions,
+  events,
   socketPath,
 }: {
   questions: Questions;
+  events: Events;
   socketPath: string;
 }): Promise<IpcServer> => {
   if (await isLive(socketPath)) throw new Error(`a slagent daemon is already running on ${socketPath}`);
   rmSync(socketPath, { force: true });
 
   const server = createServer((req, res) => {
-    route(questions, req, res).catch((err: Error) => sendJson(res, 500, { error: err.message }));
+    route(questions, events, req, res).catch((err: Error) => sendJson(res, 500, { error: err.message }));
   });
   server.requestTimeout = 0;
   await new Promise<void>((resolve, reject) => server.once("error", reject).listen(socketPath, resolve));

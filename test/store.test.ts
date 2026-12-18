@@ -81,3 +81,27 @@ describe("Store", () => {
     expect(store.getQuestion(id)).toMatchObject({ channel: "D1", messageTs: "1717.99" });
   });
 });
+
+describe("Store events", () => {
+  const message = { type: "message" as const, channel: "D1", threadTs: "1717.1", user: "U1", text: "hi" };
+
+  test("events are listed after the given cursor in arrival order", () => {
+    const store = newStore();
+    const first = store.addEvent(message, new Date("2026-12-18T00:00:00Z"));
+    const second = store.addEvent({ ...message, text: "again" }, new Date("2026-12-18T00:00:01Z"));
+
+    expect(second.cursor).toBeGreaterThan(first.cursor);
+    expect(store.listEvents(0)).toEqual([
+      { cursor: first.cursor, ...message, at: "2026-12-18T00:00:00.000Z" },
+      { cursor: second.cursor, ...message, text: "again", at: "2026-12-18T00:00:01.000Z" },
+    ]);
+    expect(store.listEvents(first.cursor).map((e) => e.text)).toEqual(["again"]);
+  });
+
+  test("an event without text keeps text out of the output", () => {
+    const store = newStore();
+    store.addEvent({ type: "stopped", channel: "D1", threadTs: "1717.1", user: "U1" });
+
+    expect(store.listEvents(0)[0]).not.toHaveProperty("text");
+  });
+});

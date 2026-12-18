@@ -1,24 +1,27 @@
-import type { BlockActionsPayload } from "./questions.ts";
+import type { SlackEvent } from "./events.ts";
+import type { InteractivePayload } from "./questions.ts";
 
-export interface InteractiveEnvelope {
-  body: { type: string };
+export interface Envelope {
+  type: string;
+  body: unknown;
   ack: () => Promise<void>;
 }
 
 export interface SocketSource {
-  onInteractive(handler: (envelope: InteractiveEnvelope) => Promise<void>): void;
+  onEnvelope(handler: (envelope: Envelope) => Promise<void>): void;
 }
 
-export const wireSocket = (
-  source: SocketSource,
-  questions: { handleInteraction(payload: BlockActionsPayload): Promise<void> },
-  onError: (err: unknown) => void,
-) => {
-  source.onInteractive(async ({ body, ack }) => {
+export interface SocketHandlers {
+  questions: { handleInteraction(payload: InteractivePayload): Promise<void> };
+  events: { handle(event: SlackEvent): void };
+}
+
+export const wireSocket = (source: SocketSource, handlers: SocketHandlers, onError: (err: unknown) => void) => {
+  source.onEnvelope(async ({ type, body, ack }) => {
     await ack();
-    if (body.type !== "block_actions") return;
     try {
-      await questions.handleInteraction(body as BlockActionsPayload);
+      if (type === "interactive") await handlers.questions.handleInteraction(body as InteractivePayload);
+      if (type === "events_api") handlers.events.handle((body as { event: SlackEvent }).event);
     } catch (err) {
       onError(err);
     }

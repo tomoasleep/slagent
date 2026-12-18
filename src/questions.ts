@@ -11,13 +11,15 @@ export interface AskInput {
   threadTs?: string;
   text: string;
   choices: Choice[];
+  input?: string;
   from?: string[];
   expiresAt?: string;
 }
 
-interface ChoiceSpec {
+interface QuestionSpec {
   text: string;
   choices: Choice[];
+  input?: string;
 }
 
 export interface BlockActionsPayload {
@@ -27,7 +29,21 @@ export interface BlockActionsPayload {
   actions: { block_id?: string; action_id?: string; value?: string }[];
 }
 
+export interface ViewSubmissionPayload {
+  type: "view_submission";
+  user: { id: string };
+  view: {
+    callback_id?: string;
+    private_metadata?: string;
+    state: { values: Record<string, Record<string, { value?: string | null }>> };
+  };
+}
+
+export type InteractivePayload = BlockActionsPayload | ViewSubmissionPayload | { type: string };
+
 const BLOCK_ID_PREFIX = "slagent:";
+const INPUT_ACTION_ID = "input";
+const INPUT_CALLBACK_ID = "slagent_input";
 
 export class Questions {
   private store: Store;
@@ -42,11 +58,11 @@ export class Questions {
   }
 
   async ask(input: AskInput): Promise<{ id: string }> {
-    const spec: ChoiceSpec = { text: input.text, choices: input.choices };
+    const spec: QuestionSpec = { text: input.text, choices: input.choices, input: input.input };
     const { id } = this.store.createQuestion({
       channel: input.channel,
       threadTs: input.threadTs,
-      kind: "choice",
+      kind: input.input === undefined ? "choice" : "input",
       spec,
       allowedFrom: input.from ?? [],
       expiresAt: input.expiresAt,
@@ -93,23 +109,43 @@ export class Questions {
     return this.get(id);
   }
 
-  async handleInteraction(payload: BlockActionsPayload): Promise<void> {
+  async handleInteraction(payload: InteractivePayload): Promise<void> {
+    if (payload.type === "block_actions") await this.handleBlockActions(payload as BlockActionsPayload);
+    if (payload.type === "view_submission") await this.handleViewSubmission(payload as ViewSubmissionPayload);
+  }
+
+  private async handleBlockActions(payload: BlockActionsPayload): Promise<void> {
     const action = payload.actions[0];
-    if (!action?.block_id?.startsWith(BLOCK_ID_PREFIX) || action.value === undefined) return;
+    if (!action?.block_id?.startsWith(BLOCK_ID_PREFIX)) return;
 
     const id = action.block_id.slice(BLOCK_ID_PREFIX.length);
     const question = this.get(id);
+    if (!question || question.status !== "pending" || !this.canAnswer(question, payload.user.id)) return;
+
+    if (action.action_id === INPUT_ACTION_ID && payload.trigger_id) {
+      await this.slack.openView({ triggerId: payload.trigger_id, view: inputModal(id, question.spec as QuestionSpec) });
+      return;
+    }
+    if (action.value !== undefined) await this.answer(id, payload.user.id, action.value, `*${action.value}*`);
+  }
+
+  private async handleViewSubmission(payload: ViewSubmissionPayload): Promise<void> {
+    const { view } = payload;
+    if (view.callback_id !== INPUT_CALLBACK_ID || !view.private_metadata) return;
+    const id = view.private_metadata;
+    const question = this.get(id);
     if (!question || !this.canAnswer(question, payload.user.id)) return;
 
-    const answered = this.store.recordAnswer(id, {
-      value: action.value,
-      user: payload.user.id,
-      at: new Date().toISOString(),
-    });
+    const value = view.state.values.answer?.value?.value ?? "";
+    await this.answer(id, payload.user.id, value, `\n>${value.replaceAll("\n", "\n>")}`);
+  }
+
+  private async answer(id: string, user: string, value: string, shown: string): Promise<void> {
+    const answered = this.store.recordAnswer(id, { value, user, at: new Date().toISOString() });
     if (!answered) return;
 
     this.notify(id);
-    await this.closeMessage(id, `<@${payload.user.id}> answered *${action.value}*`);
+    await this.closeMessage(id, `<@${user}> answered ${shown}`);
   }
 
   private canAnswer(question: Question, user: string): boolean {
@@ -120,7 +156,7 @@ export class Questions {
   private async closeMessage(id: string, footer: string): Promise<void> {
     const question = this.get(id);
     if (!question?.messageTs) return;
-    const spec = question.spec as ChoiceSpec;
+    const spec = question.spec as QuestionSpec;
     await this.slack.updateMessage({
       channel: question.channel,
       ts: question.messageTs,
@@ -137,16 +173,39 @@ export class Questions {
 
 const textBlock = (text: string) => ({ type: "section", text: { type: "mrkdwn", text } });
 
-const pendingBlocks = (id: string, spec: ChoiceSpec) => [
+const pendingBlocks = (id: string, spec: QuestionSpec) => [
   textBlock(spec.text),
   {
     type: "actions",
     block_id: `${BLOCK_ID_PREFIX}${id}`,
-    elements: spec.choices.map((choice, index) => ({
-      type: "button",
-      action_id: `choice_${index}`,
-      text: { type: "plain_text", text: choice.label ?? choice.value },
-      value: choice.value,
-    })),
+    elements: [
+      ...(spec.input === undefined
+        ? []
+        : [{ type: "button", action_id: INPUT_ACTION_ID, text: { type: "plain_text", text: spec.input || "Answer" } }]),
+      ...spec.choices.map((choice, index) => ({
+        type: "button",
+        action_id: `choice_${index}`,
+        text: { type: "plain_text", text: choice.label ?? choice.value },
+        value: choice.value,
+      })),
+    ],
   },
 ];
+
+const inputModal = (id: string, spec: QuestionSpec) => ({
+  type: "modal",
+  callback_id: INPUT_CALLBACK_ID,
+  private_metadata: id,
+  title: { type: "plain_text", text: "slagent" },
+  submit: { type: "plain_text", text: "Send" },
+  close: { type: "plain_text", text: "Cancel" },
+  blocks: [
+    textBlock(spec.text),
+    {
+      type: "input",
+      block_id: "answer",
+      label: { type: "plain_text", text: spec.input || "Answer" },
+      element: { type: "plain_text_input", action_id: "value", multiline: true },
+    },
+  ],
+});

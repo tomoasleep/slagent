@@ -33,6 +33,7 @@ const ask = async (client: IpcClient, argv: string[]) => {
       thread: { type: "string", default: process.env.SLAGENT_THREAD_TS },
       text: { type: "string" },
       choice: { type: "string", multiple: true, default: [] },
+      input: { type: "string" },
       from: { type: "string", multiple: true, default: [] },
       expires: { type: "string" },
       wait: { type: "boolean", default: false },
@@ -41,13 +42,14 @@ const ask = async (client: IpcClient, argv: string[]) => {
   });
   if (!values.channel) throw new Error("--channel is required (or set SLAGENT_CHANNEL)");
   if (!values.text) throw new Error("--text is required");
-  if (values.choice.length === 0) throw new Error("at least one --choice is required");
+  if (values.choice.length === 0 && values.input === undefined) throw new Error("--choice or --input is required");
 
   const { id } = await client.ask({
     channel: values.channel,
     threadTs: values.thread,
     text: values.text,
     choices: values.choice.map(parseChoice),
+    input: values.input,
     from: values.from,
     expiresAt: values.expires ? new Date(Date.now() + parseDuration(values.expires)).toISOString() : undefined,
   });
@@ -80,13 +82,28 @@ const answer = async (client: IpcClient, argv: string[]) => {
   }
 };
 
+const events = async (client: IpcClient, argv: string[]) => {
+  const { values } = parseArgs({
+    args: argv,
+    options: { since: { type: "string" }, follow: { type: "boolean", default: false } },
+  });
+  let since = values.since === undefined ? (values.follow ? undefined : 0) : Number(values.since);
+  do {
+    const res = await client.events(since, values.follow ? client.longPoll : 0);
+    for (const event of res.events) console.log(JSON.stringify(event));
+    since = res.cursor;
+  } while (values.follow);
+  return EXIT.ok;
+};
+
 const USAGE = `usage:
   slagent manifest [app-name]
-  slagent daemon
-  slagent ask --text <text> --choice <value[=label]>... [--channel C] [--thread TS] [--from U]... [--expires 1h] [--wait] [--timeout 30m]
+  slagent daemon [--exec <command>]
+  slagent ask --text <text> (--choice <value[=label]>... | --input <label>) [--channel C] [--thread TS] [--from U]... [--expires 1h] [--wait] [--timeout 30m]
   slagent answer get <id>
   slagent answer wait <id> [--timeout 30m]
   slagent answer cancel <id>
+  slagent events [--since CURSOR] [--follow]
   slagent session start --title <title> [--channel C|U] [--user U]
   slagent session status <processing|active|suspended|closed> [--channel C] [--thread TS]
   slagent session rename <title> [--channel C] [--thread TS]
@@ -106,7 +123,8 @@ const main = async (argv: string[]): Promise<number> => {
   }
   if (command === "daemon") {
     const { runDaemon } = await import("./daemon.ts");
-    await runDaemon();
+    const { values } = parseArgs({ args: rest, options: { exec: { type: "string" } } });
+    await runDaemon({ exec: values.exec });
     return EXIT.ok;
   }
   const longPollMs = process.env.SLAGENT_LONG_POLL_MS ? Number(process.env.SLAGENT_LONG_POLL_MS) : undefined;
@@ -116,6 +134,8 @@ const main = async (argv: string[]): Promise<number> => {
       return ask(client, rest);
     case "answer":
       return answer(client, rest);
+    case "events":
+      return events(client, rest);
     default:
       console.error(USAGE);
       return EXIT.error;

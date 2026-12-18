@@ -47,6 +47,29 @@ interface QuestionRow {
   expires_at: string | null;
 }
 
+export interface AgentEvent {
+  type: "message" | "stopped";
+  channel: string;
+  threadTs: string;
+  user: string;
+  text?: string;
+}
+
+export interface StoredEvent extends AgentEvent {
+  cursor: number;
+  at: string;
+}
+
+interface EventRow {
+  cursor: number;
+  type: AgentEvent["type"];
+  channel: string;
+  thread_ts: string;
+  user: string;
+  text: string | null;
+  at: string;
+}
+
 export class Store {
   private db: DatabaseSync;
 
@@ -67,7 +90,16 @@ export class Store {
         created_at TEXT NOT NULL,
         expires_at TEXT,
         answered_at TEXT
-      )
+      );
+      CREATE TABLE IF NOT EXISTS events (
+        cursor INTEGER PRIMARY KEY AUTOINCREMENT,
+        type TEXT NOT NULL,
+        channel TEXT NOT NULL,
+        thread_ts TEXT NOT NULL,
+        user TEXT NOT NULL,
+        text TEXT,
+        at TEXT NOT NULL
+      );
     `);
   }
 
@@ -130,6 +162,43 @@ export class Store {
     this.db
       .prepare("UPDATE questions SET channel = $channel, message_ts = $ts WHERE id = $id")
       .run({ id, channel: posted.channel, ts: posted.ts });
+  }
+
+  addEvent(event: AgentEvent, now = new Date()): { cursor: number } {
+    const result = this.db
+      .prepare(
+        `INSERT INTO events (type, channel, thread_ts, user, text, at)
+         VALUES ($type, $channel, $threadTs, $user, $text, $at)`,
+      )
+      .run({
+        type: event.type,
+        channel: event.channel,
+        threadTs: event.threadTs,
+        user: event.user,
+        text: event.text ?? null,
+        at: now.toISOString(),
+      });
+    return { cursor: Number(result.lastInsertRowid) };
+  }
+
+  latestCursor(): number {
+    const row = this.db.prepare("SELECT COALESCE(MAX(cursor), 0) AS cursor FROM events").get() as { cursor: number };
+    return row.cursor;
+  }
+
+  listEvents(since: number, limit = 1000): StoredEvent[] {
+    const rows = this.db
+      .prepare("SELECT * FROM events WHERE cursor > $since ORDER BY cursor LIMIT $limit")
+      .all({ since, limit }) as unknown as EventRow[];
+    return rows.map((row) => ({
+      cursor: row.cursor,
+      type: row.type,
+      channel: row.channel,
+      threadTs: row.thread_ts,
+      user: row.user,
+      ...(row.text === null ? {} : { text: row.text }),
+      at: row.at,
+    }));
   }
 }
 

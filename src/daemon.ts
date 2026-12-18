@@ -1,6 +1,8 @@
 import { mkdirSync } from "node:fs";
 import { SocketModeClient } from "@slack/socket-mode";
 import { daemonConfig, loadConfig } from "./config.ts";
+import { Events } from "./events.ts";
+import { ExecRunner } from "./exec-runner.ts";
 import { startIpcServer } from "./ipc-server.ts";
 import { databasePath, socketPath, stateDir } from "./paths.ts";
 import { Questions } from "./questions.ts";
@@ -8,22 +10,36 @@ import { WebSlackApi } from "./slack-api.ts";
 import { wireSocket } from "./socket-wiring.ts";
 import { Store } from "./store.ts";
 
-export const runDaemon = async () => {
+export const runDaemon = async ({ exec }: { exec?: string } = {}) => {
   const config = daemonConfig(loadConfig());
   mkdirSync(stateDir(), { recursive: true, mode: 0o700 });
 
+  const store = new Store(databasePath());
+  const slack = new WebSlackApi(config.botToken);
+  const report = (err: unknown) => console.error(`slagent: ${(err as Error).message}`);
   const questions = new Questions({
-    store: new Store(databasePath()),
-    slack: new WebSlackApi(config.botToken),
+    store,
+    slack,
     allowedUsers: config.allowedUsers,
   });
-  const server = await startIpcServer({ questions, socketPath: socketPath() });
+  const events = new Events({ store, allowedUsers: config.allowedUsers });
+  if (exec) {
+    const runner = new ExecRunner({ api: slack, command: exec, onError: report });
+    events.subscribe((event) => runner.handle(event));
+  }
+  const server = await startIpcServer({ questions, events, socketPath: socketPath() });
 
   const socket = new SocketModeClient({ appToken: config.appToken });
   wireSocket(
-    { onInteractive: (handler) => socket.on("interactive", handler) },
-    questions,
-    (err) => console.error(`slagent: ${(err as Error).message}`),
+    {
+      onEnvelope: (handler) =>
+        socket.on("slack_event", (envelope) => {
+          if (process.env.SLAGENT_DEBUG) console.error(`slagent: ${envelope.type} ${JSON.stringify(envelope.body)}`);
+          return handler(envelope);
+        }),
+    },
+    { questions, events },
+    report,
   );
   await socket.start();
   console.error(`slagent: daemon listening on ${socketPath()}`);

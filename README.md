@@ -1,8 +1,8 @@
 # slagent
 
-Use Slack's Agent Sessions UI from the command line: ask a human a question with buttons, then wait for the answer or poll it later.
+Use Slack's Agent Sessions UI from the command line: ask a human a question, stream output into an agent session, and run a local command for every message sent to your agent.
 
-> Status: early development. Implemented: `ask` / `answer` with choice buttons, `session`, and `stream`.
+> Status: early development. Tested by hand against a Slack developer sandbox.
 
 ## Setup
 
@@ -46,7 +46,10 @@ slagent answer wait "$id" --timeout 30m   # blocks until answered
 slagent answer cancel "$id"
 
 slagent ask --channel C123 --text "Deploy now?" --choice yes --choice no --wait   # register and wait
+slagent ask --channel C123 --text "Why did it fail?" --input "Explain"           # free text in a modal
 ```
+
+`--input <label>` adds a button that opens a modal with a text field; the submitted text becomes the answer value. It can be combined with `--choice`.
 
 Each `answer` command prints one line of JSON:
 
@@ -79,6 +82,38 @@ slagent session rename "Deploy (done)"
 `session start` posts the title as the thread root and opens an agent session on it. Pass a user ID as `--channel` to start it in that user's DM with the app.
 
 `stream` sends stdin line by line as one streaming reply, batching lines that arrive within 0.5 seconds. Slack ends a stream after 10 minutes, so a longer stream is reopened in the same thread every 9 minutes.
+
+### Events
+
+`slagent events` prints messages sent to the agent (DMs and mentions from `allowed_users`) and stop-button presses as JSON lines. Each line has a `cursor`; pass the last one to `--since` to read only newer events.
+
+```bash
+slagent events --since 0      # everything recorded so far
+slagent events --follow       # new events as they arrive
+```
+
+```json
+{"cursor":3,"type":"message","channel":"D123","thread_ts":"1717.12","user":"U012ABCDEF","text":"hi","at":"..."}
+```
+
+`type` is `message` or `stopped`. Events are delivered only while the daemon is running.
+
+### Running a command for each message
+
+```bash
+slagent daemon --exec ./my-agent.sh
+```
+
+For every message sent to the agent, the daemon:
+
+1. marks the thread's session as `processing` (a new DM message starts a new session),
+2. runs the command with `sh -c`, passing the message text on stdin and `SLAGENT_CHANNEL`, `SLAGENT_THREAD_TS`, `SLAGENT_USER`, and `SLAGENT_SESSION_KEY` (`channel:thread_ts`) in the environment,
+3. streams the command's stdout into the thread, and
+4. sets the session back to `active` when the command exits.
+
+Messages that arrive while the same thread is busy are queued. The stop button sends `SIGINT` to the command's process group. Because the context variables are set, the command can call `slagent ask` to ask a question in the same thread.
+
+Set `SLAGENT_DEBUG=1` to log every Socket Mode envelope the daemon receives.
 
 ## License
 

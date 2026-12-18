@@ -1,8 +1,9 @@
 import { request } from "node:http";
-import type { toOutput } from "./output.ts";
+import type { toEventOutput, toOutput } from "./output.ts";
 import type { AskInput } from "./questions.ts";
 
 export type QuestionOutput = ReturnType<typeof toOutput>;
+export type EventOutput = ReturnType<typeof toEventOutput>;
 
 export class DaemonUnavailableError extends Error {}
 
@@ -33,6 +34,16 @@ export class IpcClient {
       );
       if (q.status !== "pending" || Date.now() >= deadline) return q;
     }
+  }
+
+  events(since: number | undefined, waitMs = 0): Promise<{ events: EventOutput[]; cursor: number }> {
+    const params = new URLSearchParams({ wait_ms: String(waitMs) });
+    if (since !== undefined) params.set("since", String(since));
+    return this.request("GET", `/events?${params}`);
+  }
+
+  get longPoll(): number {
+    return this.longPollMs;
   }
 
   cancel(id: string): Promise<QuestionOutput> {

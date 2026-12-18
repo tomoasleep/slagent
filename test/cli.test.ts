@@ -4,6 +4,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
+import { Events } from "../src/events.ts";
 import { type IpcServer, startIpcServer } from "../src/ipc-server.ts";
 import { Questions } from "../src/questions.ts";
 import type { SlackApi } from "../src/slack-api.ts";
@@ -16,11 +17,13 @@ class FakeSlackApi implements SlackApi {
     return { ts: `1800.${this.posted.length}`, channel: msg.channel.startsWith("U") ? `D_${msg.channel}` : msg.channel };
   }
   async updateMessage() {}
+  async openView() {}
 }
 
 let dir: string;
 let socketPath: string;
 let questions: Questions;
+let events: Events;
 let slack: FakeSlackApi;
 let server: IpcServer;
 
@@ -29,7 +32,8 @@ beforeEach(async () => {
   socketPath = join(dir, "daemon.sock");
   slack = new FakeSlackApi();
   questions = new Questions({ store: new Store(":memory:"), slack, allowedUsers: ["U_OK"] });
-  server = await startIpcServer({ questions, socketPath });
+  events = new Events({ store: new Store(":memory:"), allowedUsers: ["U_OK"] });
+  server = await startIpcServer({ questions, events, socketPath });
 });
 
 afterEach(async () => {
@@ -64,6 +68,21 @@ describe("slagent ask / answer", () => {
     expect(stdout).toMatch(/^q_[0-9a-f-]+$/);
     expect(slack.posted[0]).toMatchObject({ channel: "C1", threadTs: "1717.12", text: "deploy?" });
     expect(JSON.stringify(slack.posted[0]?.blocks)).toContain("No way");
+  });
+
+  test("ask --input posts a button for free-text input", async () => {
+    const { stdout, exitCode } = await run(["ask", "--channel", "C1", "--text", "why?", "--input", "Reason"]);
+
+    expect(exitCode).toBe(0);
+    expect(stdout).toMatch(/^q_/);
+    expect(JSON.stringify(slack.posted[0]?.blocks)).toContain('"action_id":"input"');
+  });
+
+  test("ask needs --choice or --input", async () => {
+    const { exitCode, stderr } = await run(["ask", "--channel", "C1", "--text", "why?"]);
+
+    expect(exitCode).toBe(1);
+    expect(stderr).toContain("--choice or --input");
   });
 
   test("channel and thread default to SLAGENT_CHANNEL / SLAGENT_THREAD_TS", async () => {
@@ -142,7 +161,7 @@ describe("slagent ask / answer", () => {
   });
 
   test("a second daemon refuses to take over a live socket", async () => {
-    await expect(startIpcServer({ questions, socketPath })).rejects.toThrow(/already running/);
+    await expect(startIpcServer({ questions, events, socketPath })).rejects.toThrow(/already running/);
     const { id } = await questions.ask({ channel: "C1", text: "deploy?", choices: [{ value: "yes" }] });
     expect((await run(["answer", "get", id])).exitCode).toBe(0);
   });
@@ -150,7 +169,7 @@ describe("slagent ask / answer", () => {
   test("a stale socket file is replaced", async () => {
     await server.stop();
     writeFileSync(socketPath, "");
-    server = await startIpcServer({ questions, socketPath });
+    server = await startIpcServer({ questions, events, socketPath });
     const { id } = await questions.ask({ channel: "C1", text: "deploy?", choices: [{ value: "yes" }] });
 
     expect((await run(["answer", "get", id])).exitCode).toBe(0);
@@ -194,6 +213,51 @@ describe("slagent session / stream", () => {
 
     expect(exitCode).toBe(1);
     expect(stderr).toContain("SLAGENT_THREAD_TS");
+  });
+});
+
+describe("slagent events", () => {
+  const dm = (text: string) => ({ type: "message", channel_type: "im", channel: "D1", user: "U_OK", text, ts: "1800.1" });
+
+  test("prints recorded events as JSON lines after the cursor", async () => {
+    events.handle(dm("first"));
+    events.handle(dm("second"));
+
+    const all = await run(["events", "--since", "0"]);
+    const lines = all.stdout.split("\n").map((l) => JSON.parse(l));
+
+    expect(all.exitCode).toBe(0);
+    expect(lines).toMatchObject([
+      { type: "message", channel: "D1", thread_ts: "1800.1", user: "U_OK", text: "first" },
+      { text: "second" },
+    ]);
+    const after = await run(["events", "--since", String(lines[0].cursor)]);
+    expect(after.stdout.split("\n").map((l) => JSON.parse(l).text)).toEqual(["second"]);
+  });
+
+  test("prints nothing when there is nothing new", async () => {
+    const { stdout, exitCode } = await run(["events", "--since", "0"]);
+
+    expect(exitCode).toBe(0);
+    expect(stdout).toBe("");
+  });
+
+  test("--follow prints events as they arrive", async () => {
+    const proc = spawn(process.execPath, [join(import.meta.dirname, "../src/cli.ts"), "events", "--follow"], {
+      env: { ...process.env, SLAGENT_SOCKET: socketPath, SLAGENT_LONG_POLL_MS: "200" },
+    });
+    const firstLine = new Promise<string>((resolve) => {
+      let out = "";
+      proc.stdout.on("data", (d) => {
+        out += d;
+        if (out.includes("\n")) resolve(out.split("\n")[0] ?? "");
+      });
+    });
+    await sleep(500);
+    events.handle(dm("live"));
+
+    expect(JSON.parse(await firstLine)).toMatchObject({ text: "live" });
+    proc.kill();
   });
 });
 
