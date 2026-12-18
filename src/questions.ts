@@ -12,6 +12,8 @@ export interface AskInput {
   text: string;
   choices: Choice[];
   input?: string;
+  blocks?: unknown[];
+  answerAction?: string;
   from?: string[];
   expiresAt?: string;
 }
@@ -20,13 +22,16 @@ interface QuestionSpec {
   text: string;
   choices: Choice[];
   input?: string;
+  blocks?: unknown[];
+  answerAction?: string;
 }
 
 export interface BlockActionsPayload {
   type: "block_actions";
   user: { id: string };
   trigger_id?: string;
-  actions: { block_id?: string; action_id?: string; value?: string }[];
+  container?: { message_ts?: string; channel_id?: string };
+  actions: { block_id?: string; action_id?: string; value?: string; selected_option?: { value?: string } }[];
 }
 
 export interface ViewSubmissionPayload {
@@ -44,6 +49,7 @@ export type InteractivePayload = BlockActionsPayload | ViewSubmissionPayload | {
 const BLOCK_ID_PREFIX = "slagent:";
 const INPUT_ACTION_ID = "input";
 const INPUT_CALLBACK_ID = "slagent_input";
+const SHOWN_ANSWER_LENGTH = 500;
 
 export class Questions {
   private store: Store;
@@ -58,11 +64,17 @@ export class Questions {
   }
 
   async ask(input: AskInput): Promise<{ id: string }> {
-    const spec: QuestionSpec = { text: input.text, choices: input.choices, input: input.input };
+    const spec: QuestionSpec = {
+      text: input.text,
+      choices: input.choices,
+      input: input.input,
+      blocks: input.blocks,
+      answerAction: input.answerAction,
+    };
     const { id } = this.store.createQuestion({
       channel: input.channel,
       threadTs: input.threadTs,
-      kind: input.input === undefined ? "choice" : "input",
+      kind: input.blocks ? "blocks" : input.input === undefined ? "choice" : "input",
       spec,
       allowedFrom: input.from ?? [],
       expiresAt: input.expiresAt,
@@ -71,7 +83,7 @@ export class Questions {
       channel: input.channel,
       threadTs: input.threadTs,
       text: input.text,
-      blocks: pendingBlocks(id, spec),
+      blocks: spec.blocks ?? pendingBlocks(id, spec),
     });
     this.store.setPosted(id, posted);
     return { id };
@@ -116,7 +128,8 @@ export class Questions {
 
   private async handleBlockActions(payload: BlockActionsPayload): Promise<void> {
     const action = payload.actions[0];
-    if (!action?.block_id?.startsWith(BLOCK_ID_PREFIX)) return;
+    if (!action) return;
+    if (!action.block_id?.startsWith(BLOCK_ID_PREFIX)) return this.handleCustomBlockAction(payload, action);
 
     const id = action.block_id.slice(BLOCK_ID_PREFIX.length);
     const question = this.get(id);
@@ -129,6 +142,20 @@ export class Questions {
     if (action.value !== undefined) await this.answer(id, payload.user.id, action.value, `*${action.value}*`);
   }
 
+  private async handleCustomBlockAction(
+    payload: BlockActionsPayload,
+    action: BlockActionsPayload["actions"][number],
+  ): Promise<void> {
+    const { channel_id: channel, message_ts: messageTs } = payload.container ?? {};
+    if (!channel || !messageTs) return;
+    const question = this.store.getQuestionByMessage(channel, messageTs);
+    if (question?.kind !== "blocks" || !this.canAnswer(question, payload.user.id)) return;
+    if (action.action_id !== (question.spec as QuestionSpec).answerAction) return;
+
+    const value = action.value ?? action.selected_option?.value;
+    if (value !== undefined) await this.answer(question.id, payload.user.id, value, `*${value}*`);
+  }
+
   private async handleViewSubmission(payload: ViewSubmissionPayload): Promise<void> {
     const { view } = payload;
     if (view.callback_id !== INPUT_CALLBACK_ID || !view.private_metadata) return;
@@ -137,7 +164,8 @@ export class Questions {
     if (!question || !this.canAnswer(question, payload.user.id)) return;
 
     const value = view.state.values.answer?.value?.value ?? "";
-    await this.answer(id, payload.user.id, value, `\n>${value.replaceAll("\n", "\n>")}`);
+    const shown = value.length > SHOWN_ANSWER_LENGTH ? `${value.slice(0, SHOWN_ANSWER_LENGTH)}…` : value;
+    await this.answer(id, payload.user.id, value, `\n>${shown.replaceAll("\n", "\n>")}`);
   }
 
   private async answer(id: string, user: string, value: string, shown: string): Promise<void> {
@@ -161,7 +189,7 @@ export class Questions {
       channel: question.channel,
       ts: question.messageTs,
       text: spec.text,
-      blocks: [textBlock(spec.text), { type: "context", elements: [{ type: "mrkdwn", text: footer }] }],
+      blocks: [...closedBlocks(spec), { type: "context", elements: [{ type: "mrkdwn", text: footer }] }],
     });
   }
 
@@ -172,6 +200,11 @@ export class Questions {
 }
 
 const textBlock = (text: string) => ({ type: "section", text: { type: "mrkdwn", text } });
+
+const closedBlocks = (spec: QuestionSpec) =>
+  spec.blocks
+    ? spec.blocks.filter((b) => !["actions", "input"].includes((b as { type?: string }).type ?? ""))
+    : [textBlock(spec.text)];
 
 const pendingBlocks = (id: string, spec: QuestionSpec) => [
   textBlock(spec.text),

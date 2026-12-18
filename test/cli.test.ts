@@ -78,6 +78,16 @@ describe("slagent ask / answer", () => {
     expect(JSON.stringify(slack.posted[0]?.blocks)).toContain('"action_id":"input"');
   });
 
+  test("ask --blocks needs --answer-action", async () => {
+    const path = join(dir, "blocks.json");
+    writeFileSync(path, JSON.stringify([{ type: "divider" }]));
+
+    const { exitCode, stderr } = await run(["ask", "--channel", "C1", "--blocks", path]);
+
+    expect(exitCode).toBe(1);
+    expect(stderr).toContain("--answer-action");
+  });
+
   test("ask needs --choice or --input", async () => {
     const { exitCode, stderr } = await run(["ask", "--channel", "C1", "--text", "why?"]);
 
@@ -206,6 +216,13 @@ describe("slagent session / stream", () => {
 
     expect(exitCode).toBe(1);
     expect(stderr).toContain("--title");
+  });
+
+  test("post needs --text or --blocks", async () => {
+    const { exitCode, stderr } = await send(["post", "--channel", "D1"]);
+
+    expect(exitCode).toBe(1);
+    expect(stderr).toContain("--text or --blocks");
   });
 
   test("stream needs the session thread", async () => {

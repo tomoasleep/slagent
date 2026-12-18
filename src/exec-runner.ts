@@ -64,6 +64,12 @@ export class ExecRunner {
     this.chains.set(key, next);
   }
 
+  shutdown(): void {
+    for (const child of this.children.values()) {
+      if (child.pid) process.kill(-child.pid, "SIGTERM");
+    }
+  }
+
   async idle(): Promise<void> {
     while (this.chains.size > 0) await Promise.all(this.chains.values());
   }
@@ -94,14 +100,16 @@ export class ExecRunner {
         detached: true,
       });
       this.children.set(key, child);
-      const exited = new Promise<number | null>((resolve) => child.on("close", resolve));
+      const exited = new Promise<{ code: number | null; signal: NodeJS.Signals | null }>((resolve) =>
+        child.on("close", (code, signal) => resolve({ code, signal })),
+      );
       child.stdin?.on("error", () => {});
       child.stdin?.end(text);
       child.stdout?.setEncoding("utf8");
 
       if (child.stdout) await streamText(this.api, target, child.stdout, { flushMs: this.flushMs });
-      const code = await exited;
-      if (code !== 0) {
+      const { code, signal } = await exited;
+      if (signal === null && code !== 0) {
         await this.api.postMessage({ ...target, text: `Command exited with code ${code}.`, blocks: [] });
       }
     } finally {

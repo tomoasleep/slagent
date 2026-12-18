@@ -1,4 +1,5 @@
 import { parseArgs } from "node:util";
+import { readBlocks } from "./blocks.ts";
 import { loadConfig } from "./config.ts";
 import { renameSession, type SessionTarget, setSessionStatus, startSession } from "./session.ts";
 import { WebSlackApi } from "./slack-api.ts";
@@ -59,4 +60,21 @@ export const stream = async (argv: string[]) => {
   const target = requireTarget(values);
   process.stdin.setEncoding("utf8");
   await streamText(webApi(), target, process.stdin, { status: values.status });
+};
+
+export const post = async (argv: string[]) => {
+  const { values } = parseArgs({
+    args: argv,
+    options: { ...targetOptions, text: { type: "string" }, blocks: { type: "string" } },
+  });
+  if (!values.channel) throw new Error("--channel is required (or set SLAGENT_CHANNEL)");
+  if (values.text === undefined && values.blocks === undefined) throw new Error("--text or --blocks is required");
+  const blocks = values.blocks === undefined ? [] : await readBlocks(values.blocks);
+  const posted = await webApi().postMessage({
+    channel: values.channel,
+    threadTs: values.thread || undefined,
+    text: values.text ?? "",
+    blocks,
+  });
+  console.log(JSON.stringify({ channel: posted.channel, ts: posted.ts }));
 };

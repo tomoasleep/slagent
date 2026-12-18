@@ -51,6 +51,14 @@ slagent ask --channel C123 --text "Why did it fail?" --input "Explain"          
 
 `--input <label>` adds a button that opens a modal with a text field; the submitted text becomes the answer value. It can be combined with `--choice`.
 
+To ask with your own Block Kit, pass `--blocks <file|->` (an array of blocks, or a Block Kit Builder payload with `blocks`) and the `action_id` whose button or select answers the question:
+
+```bash
+slagent ask --channel C123 --text "Pick an environment" --blocks blocks.json --answer-action env --wait
+```
+
+The answer value is the button's `value` or the selected option's `value`. Other actions in the message are ignored. Answered, expired, and cancelled questions and events older than 30 days are deleted by the daemon.
+
 Each `answer` command prints one line of JSON:
 
 ```json
@@ -77,6 +85,7 @@ export SLAGENT_CHANNEL=D... SLAGENT_THREAD_TS=...
 slagent session status processing        # processing / active / suspended / closed
 make test 2>&1 | slagent stream --status active
 slagent session rename "Deploy (done)"
+slagent post --text "Build finished"     # prints {"channel":"D...","ts":"..."}; --blocks works here too
 ```
 
 `session start` posts the title as the thread root and opens an agent session on it. Pass a user ID as `--channel` to start it in that user's DM with the app.

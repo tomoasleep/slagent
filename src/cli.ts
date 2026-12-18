@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 import { parseArgs } from "node:util";
+import { readBlocks } from "./blocks.ts";
 import { parseDuration } from "./duration.ts";
 import { DaemonUnavailableError, IpcClient, type QuestionOutput } from "./ipc-client.ts";
 import { socketPath } from "./paths.ts";
@@ -34,6 +35,8 @@ const ask = async (client: IpcClient, argv: string[]) => {
       text: { type: "string" },
       choice: { type: "string", multiple: true, default: [] },
       input: { type: "string" },
+      blocks: { type: "string" },
+      "answer-action": { type: "string" },
       from: { type: "string", multiple: true, default: [] },
       expires: { type: "string" },
       wait: { type: "boolean", default: false },
@@ -41,15 +44,21 @@ const ask = async (client: IpcClient, argv: string[]) => {
     },
   });
   if (!values.channel) throw new Error("--channel is required (or set SLAGENT_CHANNEL)");
-  if (!values.text) throw new Error("--text is required");
-  if (values.choice.length === 0 && values.input === undefined) throw new Error("--choice or --input is required");
+  if (values.blocks !== undefined) {
+    if (!values["answer-action"]) throw new Error("--blocks needs --answer-action <action_id>");
+  } else {
+    if (!values.text) throw new Error("--text is required");
+    if (values.choice.length === 0 && values.input === undefined) throw new Error("--choice or --input is required");
+  }
 
   const { id } = await client.ask({
     channel: values.channel,
     threadTs: values.thread,
-    text: values.text,
+    text: values.text ?? "",
     choices: values.choice.map(parseChoice),
     input: values.input,
+    blocks: values.blocks === undefined ? undefined : await readBlocks(values.blocks),
+    answerAction: values["answer-action"],
     from: values.from,
     expiresAt: values.expires ? new Date(Date.now() + parseDuration(values.expires)).toISOString() : undefined,
   });
@@ -99,11 +108,14 @@ const events = async (client: IpcClient, argv: string[]) => {
 const USAGE = `usage:
   slagent manifest [app-name]
   slagent daemon [--exec <command>]
-  slagent ask --text <text> (--choice <value[=label]>... | --input <label>) [--channel C] [--thread TS] [--from U]... [--expires 1h] [--wait] [--timeout 30m]
+  slagent ask --text <text> (--choice <value[=label]>... | --input <label>) [options]
+  slagent ask --blocks <file|-> --answer-action <action_id> [--text <fallback>] [options]
+      options: [--channel C] [--thread TS] [--from U]... [--expires 1h] [--wait] [--timeout 30m]
   slagent answer get <id>
   slagent answer wait <id> [--timeout 30m]
   slagent answer cancel <id>
   slagent events [--since CURSOR] [--follow]
+  slagent post (--text <text> | --blocks <file|->) [--channel C] [--thread TS]
   slagent session start --title <title> [--channel C|U] [--user U]
   slagent session status <processing|active|suspended|closed> [--channel C] [--thread TS]
   slagent session rename <title> [--channel C] [--thread TS]
@@ -116,7 +128,7 @@ const main = async (argv: string[]): Promise<number> => {
     console.log(JSON.stringify(manifest(rest[0] ?? "slagent"), null, 2));
     return EXIT.ok;
   }
-  if (command === "session" || command === "stream") {
+  if (command === "session" || command === "stream" || command === "post") {
     const send = await import("./send-commands.ts");
     await send[command](rest);
     return EXIT.ok;

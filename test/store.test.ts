@@ -105,3 +105,41 @@ describe("Store events", () => {
     expect(store.listEvents(0)[0]).not.toHaveProperty("text");
   });
 });
+
+describe("Store prune", () => {
+  const day = 24 * 60 * 60 * 1000;
+  const now = new Date("2026-12-31T00:00:00Z");
+  const old = new Date(now.getTime() - 31 * day);
+  const recent = new Date(now.getTime() - 1 * day);
+
+  test("removes closed questions and events older than 30 days, keeping pending and recent ones", () => {
+    const store = newStore();
+    const oldAnswered = store.createQuestion(choiceQuestion, old).id;
+    store.recordAnswer(oldAnswered, { value: "yes", user: "U1", at: old.toISOString() }, old);
+    const oldCancelled = store.createQuestion(choiceQuestion, old).id;
+    store.cancel(oldCancelled);
+    const oldPending = store.createQuestion(choiceQuestion, old).id;
+    const recentAnswered = store.createQuestion(choiceQuestion, recent).id;
+    store.recordAnswer(recentAnswered, { value: "yes", user: "U1", at: recent.toISOString() }, recent);
+    const event = { type: "message" as const, channel: "D1", threadTs: "1.1", user: "U1", text: "hi" };
+    store.addEvent(event, old);
+    store.addEvent(event, recent);
+
+    store.prune(now);
+
+    expect(store.getQuestion(oldAnswered, now)).toBeUndefined();
+    expect(store.getQuestion(oldCancelled, now)).toBeUndefined();
+    expect(store.getQuestion(oldPending, now)?.status).toBe("pending");
+    expect(store.getQuestion(recentAnswered, now)?.status).toBe("answered");
+    expect(store.listEvents(0).map((e) => e.at)).toEqual([recent.toISOString()]);
+  });
+
+  test("removes old questions that expired while pending", () => {
+    const store = newStore();
+    const id = store.createQuestion({ ...choiceQuestion, expiresAt: old.toISOString() }, old).id;
+
+    store.prune(now);
+
+    expect(store.getQuestion(id, now)).toBeUndefined();
+  });
+});

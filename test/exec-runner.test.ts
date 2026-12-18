@@ -1,4 +1,4 @@
-import { describe, expect, test } from "vitest";
+import { afterEach, describe, expect, test } from "vitest";
 import { ExecRunner } from "../src/exec-runner.ts";
 import type { StoredEvent } from "../src/store.ts";
 import { FakeSessionApi } from "./fake-session-api.ts";
@@ -15,10 +15,16 @@ const message = (text: string, threadTs = "1800.1"): StoredEvent => ({
 });
 const stopped = (threadTs = "1800.1"): StoredEvent => ({ ...message("", threadTs), type: "stopped", text: undefined });
 
+const runners: ExecRunner[] = [];
+afterEach(() => {
+  for (const runner of runners.splice(0)) runner.shutdown();
+});
+
 const setup = (command: string, options: { refreshMs?: number } = {}) => {
   const api = new FakeSessionApi();
   const errors: unknown[] = [];
   const runner = new ExecRunner({ api, command, onError: (e) => errors.push(e), flushMs: 10, ...options });
+  runners.push(runner);
   return { api, runner, errors };
 };
 
@@ -86,6 +92,29 @@ describe("ExecRunner", () => {
     await runner.idle();
 
     expect(streamed(api)).toBe("interrupted\n");
+  });
+
+  test("a command killed by the stop button is not reported as a failure", async () => {
+    const { api, runner } = setup("while :; do sleep 0.05; done");
+
+    runner.handle(message("go"));
+    await new Promise((r) => setTimeout(r, 200));
+    runner.handle(stopped());
+    await runner.idle();
+
+    expect(api.calls.some(([name]) => name === "postMessage")).toBe(false);
+    expect(api.calls.at(-1)).toEqual(["setSessionStatus", { channel: "D1", threadTs: "1800.1", status: "active" }]);
+  });
+
+  test("shutdown stops every running command", async () => {
+    const { runner } = setup("while :; do sleep 0.05; done");
+
+    runner.handle(message("a", "1800.1"));
+    runner.handle(message("b", "1800.2"));
+    await new Promise((r) => setTimeout(r, 200));
+    runner.shutdown();
+
+    await expect(runner.idle()).resolves.toBeUndefined();
   });
 
   test("reports a non-zero exit in the thread", async () => {

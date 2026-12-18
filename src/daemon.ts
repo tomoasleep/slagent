@@ -15,6 +15,8 @@ export const runDaemon = async ({ exec }: { exec?: string } = {}) => {
   mkdirSync(stateDir(), { recursive: true, mode: 0o700 });
 
   const store = new Store(databasePath());
+  store.prune();
+  setInterval(() => store.prune(), 24 * 60 * 60 * 1000).unref();
   const slack = new WebSlackApi(config.botToken);
   const report = (err: unknown) => console.error(`slagent: ${(err as Error).message}`);
   const questions = new Questions({
@@ -23,10 +25,8 @@ export const runDaemon = async ({ exec }: { exec?: string } = {}) => {
     allowedUsers: config.allowedUsers,
   });
   const events = new Events({ store, allowedUsers: config.allowedUsers });
-  if (exec) {
-    const runner = new ExecRunner({ api: slack, command: exec, onError: report });
-    events.subscribe((event) => runner.handle(event));
-  }
+  const runner = exec ? new ExecRunner({ api: slack, command: exec, onError: report }) : undefined;
+  if (runner) events.subscribe((event) => runner.handle(event));
   const server = await startIpcServer({ questions, events, socketPath: socketPath() });
 
   const socket = new SocketModeClient({ appToken: config.appToken });
@@ -46,6 +46,7 @@ export const runDaemon = async ({ exec }: { exec?: string } = {}) => {
 
   await new Promise<void>((resolve) => {
     const stop = async () => {
+      runner?.shutdown();
       await server.stop();
       await socket.disconnect();
       resolve();

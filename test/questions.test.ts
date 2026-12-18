@@ -242,11 +242,83 @@ describe("Questions with free-text input", () => {
     expect(JSON.stringify(slack.updated[0]?.blocks)).toContain("because");
   });
 
+  test("a long answer is recorded in full but shortened in the message", async () => {
+    const { slack, questions } = setup();
+    const { id } = await askInput(questions);
+    const long = "x".repeat(5000);
+
+    await submit(questions, id, "U_OK", long);
+
+    expect(questions.get(id)?.answer?.value).toBe(long);
+    expect(JSON.stringify(slack.updated[0]?.blocks).length).toBeLessThan(2000);
+  });
+
   test("a submission from a user who may not answer is ignored", async () => {
     const { questions } = setup();
     const { id } = await askInput(questions);
 
     await submit(questions, id, "U_STRANGER", "because");
+
+    expect(questions.get(id)?.status).toBe("pending");
+  });
+});
+
+describe("Questions with custom blocks", () => {
+  const blocks = [
+    { type: "section", text: { type: "mrkdwn", text: "Pick an environment" } },
+    {
+      type: "actions",
+      elements: [
+        { type: "button", action_id: "env", value: "staging", text: { type: "plain_text", text: "Staging" } },
+        { type: "button", action_id: "help", value: "help", text: { type: "plain_text", text: "Help" } },
+      ],
+    },
+  ];
+
+  const act = (questions: Questions, user: string, action: Record<string, unknown>) =>
+    questions.handleInteraction({
+      type: "block_actions",
+      user: { id: user },
+      container: { message_ts: "1800.1", channel_id: "C1" },
+      actions: [action],
+    } as never);
+
+  const askBlocks = (questions: Questions) =>
+    questions.ask({ channel: "C1", text: "Pick", choices: [], blocks, answerAction: "env" });
+
+  test("ask posts the given blocks as they are", async () => {
+    const { slack, questions } = setup();
+    await askBlocks(questions);
+
+    expect(slack.posted[0]?.blocks).toEqual(blocks);
+  });
+
+  test("the answer action answers with its value and the message keeps its content", async () => {
+    const { slack, questions } = setup();
+    const { id } = await askBlocks(questions);
+
+    await act(questions, "U_OK", { action_id: "env", value: "staging" });
+
+    expect(questions.get(id)).toMatchObject({ status: "answered", answer: { value: "staging" } });
+    const updated = slack.updated[0]?.blocks as { type: string }[];
+    expect(updated[0]).toEqual(blocks[0]);
+    expect(updated.some((b) => b.type === "actions")).toBe(false);
+  });
+
+  test("a selected option answers with the option value", async () => {
+    const { questions } = setup();
+    const { id } = await askBlocks(questions);
+
+    await act(questions, "U_OK", { action_id: "env", selected_option: { value: "production" } });
+
+    expect(questions.get(id)?.answer?.value).toBe("production");
+  });
+
+  test("other actions in the message do not answer", async () => {
+    const { questions } = setup();
+    const { id } = await askBlocks(questions);
+
+    await act(questions, "U_OK", { action_id: "help", value: "help" });
 
     expect(questions.get(id)?.status).toBe("pending");
   });

@@ -141,6 +141,13 @@ export class Store {
     };
   }
 
+  getQuestionByMessage(channel: string, messageTs: string, now = new Date()): Question | undefined {
+    const row = this.db
+      .prepare("SELECT id FROM questions WHERE channel = $channel AND message_ts = $messageTs")
+      .get({ channel, messageTs }) as { id: string } | undefined;
+    return row ? this.getQuestion(row.id, now) : undefined;
+  }
+
   recordAnswer(id: string, answer: Answer, now = new Date()): boolean {
     const result = this.db
       .prepare(
@@ -162,6 +169,17 @@ export class Store {
     this.db
       .prepare("UPDATE questions SET channel = $channel, message_ts = $ts WHERE id = $id")
       .run({ id, channel: posted.channel, ts: posted.ts });
+  }
+
+  prune(now = new Date(), days = 30): void {
+    const cutoff = new Date(now.getTime() - days * 24 * 60 * 60 * 1000).toISOString();
+    this.db
+      .prepare(
+        `DELETE FROM questions WHERE created_at < $cutoff
+           AND (status != 'pending' OR (expires_at IS NOT NULL AND expires_at <= $now))`,
+      )
+      .run({ cutoff, now: now.toISOString() });
+    this.db.prepare("DELETE FROM events WHERE at < $cutoff").run({ cutoff });
   }
 
   addEvent(event: AgentEvent, now = new Date()): { cursor: number } {
