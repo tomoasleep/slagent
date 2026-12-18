@@ -278,3 +278,51 @@ describe("slagent events", () => {
   });
 });
 
+describe("slagent --profile", () => {
+  const noDaemon = (args: string[], env: Record<string, string> = {}) =>
+    run(args, { SLAGENT_SOCKET: "", XDG_STATE_HOME: dir, ...env });
+
+  test("--profile before the command picks that profile's daemon", async () => {
+    const { exitCode, stderr } = await noDaemon(["--profile", "work", "answer", "get", "q_x"]);
+
+    expect(exitCode).toBe(4);
+    expect(stderr).toContain(join(dir, "slagent", "profiles", "work", "daemon.sock"));
+  });
+
+  test("--profile works after the command too", async () => {
+    const { stderr } = await noDaemon(["answer", "get", "q_x", "--profile=work"]);
+
+    expect(stderr).toContain(join("profiles", "work", "daemon.sock"));
+  });
+
+  test("SLAGENT_PROFILE picks the profile", async () => {
+    const { stderr } = await noDaemon(["answer", "get", "q_x"], { SLAGENT_PROFILE: "work" });
+
+    expect(stderr).toContain(join("profiles", "work", "daemon.sock"));
+  });
+
+  test("without a profile the default daemon is used", async () => {
+    const { stderr } = await noDaemon(["answer", "get", "q_x"]);
+
+    expect(stderr).toContain(join(dir, "slagent", "daemon.sock"));
+  });
+});
+
+describe("slagent help", () => {
+  test.each([["help"], ["--help"], ["-h"]])("%s prints the full reference to stdout", async (flag) => {
+    const { stdout, exitCode } = await run([flag]);
+
+    expect(exitCode).toBe(0);
+    for (const word of ["ask", "answer", "events", "session", "stream", "post", "daemon", "--profile", "EXIT CODES", "SLAGENT_THREAD_TS"]) {
+      expect(stdout).toContain(word);
+    }
+  });
+
+  test("an unknown command points to help and fails", async () => {
+    const { stderr, exitCode } = await run(["nope"]);
+
+    expect(exitCode).toBe(1);
+    expect(stderr).toContain("slagent help");
+  });
+});
+

@@ -71,3 +71,56 @@ describe("loadConfig", () => {
     expect(() => daemonConfig(config, configPath)).toThrow(/SLACK_APP_TOKEN/);
   });
 });
+
+describe("loadConfig with profiles", () => {
+  const file = `bot_token = "xoxb-default"
+app_token = "xapp-default"
+allowed_users = ["U1"]
+
+[profiles.work]
+bot_token = "xoxb-work"
+app_token = "xapp-work"
+allowed_users = ["U9"]
+`;
+
+  test("the top-level keys are the default profile", () => {
+    writeConfig(file);
+
+    expect(loadConfig({ env: {}, configPath })).toEqual({
+      botToken: "xoxb-default",
+      appToken: "xapp-default",
+      allowedUsers: ["U1"],
+    });
+  });
+
+  test("--profile reads the named section", () => {
+    writeConfig(file);
+
+    expect(loadConfig({ env: {}, configPath, profile: "work" })).toEqual({
+      botToken: "xoxb-work",
+      appToken: "xapp-work",
+      allowedUsers: ["U9"],
+    });
+  });
+
+  test("SLAGENT_PROFILE selects the profile too", () => {
+    writeConfig(file);
+
+    expect(loadConfig({ env: { SLAGENT_PROFILE: "work" }, configPath }).botToken).toBe("xoxb-work");
+  });
+
+  test("token environment variables apply only to the default profile", () => {
+    writeConfig(file);
+    const env = { SLACK_BOT_TOKEN: "xoxb-env", SLAGENT_ALLOWED_USERS: "U5" };
+
+    expect(loadConfig({ env, configPath }).botToken).toBe("xoxb-env");
+    expect(loadConfig({ env, configPath, profile: "work" })).toMatchObject({ botToken: "xoxb-work", allowedUsers: ["U9"] });
+  });
+
+  test("an unknown profile is an error that names it", () => {
+    writeConfig(file);
+
+    expect(() => loadConfig({ env: {}, configPath, profile: "home" })).toThrow(/profile "home"/);
+  });
+});
+

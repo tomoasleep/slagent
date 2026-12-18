@@ -105,24 +105,13 @@ const events = async (client: IpcClient, argv: string[]) => {
   return EXIT.ok;
 };
 
-const USAGE = `usage:
-  slagent manifest [app-name]
-  slagent daemon [--exec <command>]
-  slagent ask --text <text> (--choice <value[=label]>... | --input <label>) [options]
-  slagent ask --blocks <file|-> --answer-action <action_id> [--text <fallback>] [options]
-      options: [--channel C] [--thread TS] [--from U]... [--expires 1h] [--wait] [--timeout 30m]
-  slagent answer get <id>
-  slagent answer wait <id> [--timeout 30m]
-  slagent answer cancel <id>
-  slagent events [--since CURSOR] [--follow]
-  slagent post (--text <text> | --blocks <file|->) [--channel C] [--thread TS]
-  slagent session start --title <title> [--channel C|U] [--user U]
-  slagent session status <processing|active|suspended|closed> [--channel C] [--thread TS]
-  slagent session rename <title> [--channel C] [--thread TS]
-  <command> | slagent stream [--channel C] [--thread TS] [--status active]`;
-
 const main = async (argv: string[]): Promise<number> => {
   const [command, ...rest] = argv;
+  if (command === "help" || command === "--help" || command === "-h") {
+    const { HELP } = await import("./help.ts");
+    process.stdout.write(HELP);
+    return EXIT.ok;
+  }
   if (command === "manifest") {
     const { manifest } = await import("./manifest.ts");
     console.log(JSON.stringify(manifest(rest[0] ?? "slagent"), null, 2));
@@ -149,13 +138,30 @@ const main = async (argv: string[]): Promise<number> => {
     case "events":
       return events(client, rest);
     default:
-      console.error(USAGE);
+      console.error(`slagent: unknown command "${command ?? ""}". Run \`slagent help\` for usage.`);
       return EXIT.error;
   }
 };
 
+const takeProfile = (argv: string[]): string[] => {
+  const rest: string[] = [];
+  for (let i = 0; i < argv.length; i++) {
+    const arg = argv[i] ?? "";
+    if (arg === "--profile") {
+      const name = argv[++i];
+      if (!name) throw new Error("--profile needs a name");
+      process.env.SLAGENT_PROFILE = name;
+    } else if (arg.startsWith("--profile=")) {
+      process.env.SLAGENT_PROFILE = arg.slice("--profile=".length);
+    } else {
+      rest.push(arg);
+    }
+  }
+  return rest;
+};
+
 try {
-  process.exitCode = await main(process.argv.slice(2));
+  process.exitCode = await main(takeProfile(process.argv.slice(2)));
 } catch (err) {
   console.error(`slagent: ${(err as Error).message}`);
   process.exitCode = err instanceof DaemonUnavailableError ? EXIT.noDaemon : EXIT.error;

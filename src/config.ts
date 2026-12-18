@@ -2,6 +2,7 @@ import { existsSync, readFileSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { parse } from "smol-toml";
+import { profileName } from "./paths.ts";
 
 export interface Config {
   botToken: string;
@@ -13,10 +14,14 @@ export interface DaemonConfig extends Config {
   appToken: string;
 }
 
-interface ConfigFile {
+interface ProfileSection {
   bot_token?: string;
   app_token?: string;
   allowed_users?: string[];
+}
+
+interface ConfigFile extends ProfileSection {
+  profiles?: Record<string, ProfileSection>;
 }
 
 export const defaultConfigPath = () =>
@@ -30,17 +35,36 @@ const readConfigFile = (path: string): ConfigFile => {
   return parse(readFileSync(path, "utf8")) as ConfigFile;
 };
 
+const fromEnv = (env: Record<string, string | undefined>): ProfileSection => ({
+  bot_token: env.SLACK_BOT_TOKEN,
+  app_token: env.SLACK_APP_TOKEN,
+  allowed_users: env.SLAGENT_ALLOWED_USERS?.split(",")
+    .map((u) => u.trim())
+    .filter(Boolean),
+});
+
 export const loadConfig = ({
   env = process.env,
   configPath = defaultConfigPath(),
-}: { env?: Record<string, string | undefined>; configPath?: string } = {}): Config => {
+  profile = profileName(env),
+}: { env?: Record<string, string | undefined>; configPath?: string; profile?: string } = {}): Config => {
   const file = readConfigFile(configPath);
-  const botToken = env.SLACK_BOT_TOKEN ?? file.bot_token;
-  const appToken = env.SLACK_APP_TOKEN ?? file.app_token;
-  const allowedUsers =
-    env.SLAGENT_ALLOWED_USERS?.split(",")
-      .map((u) => u.trim())
-      .filter(Boolean) ?? file.allowed_users ?? [];
+  let section: ProfileSection;
+  if (profile) {
+    const named = file.profiles?.[profile];
+    if (!named) throw new Error(`profile "${profile}" is not defined: add [profiles.${profile}] to ${configPath}`);
+    section = named;
+  } else {
+    const overrides = fromEnv(env);
+    section = {
+      bot_token: overrides.bot_token ?? file.bot_token,
+      app_token: overrides.app_token ?? file.app_token,
+      allowed_users: overrides.allowed_users ?? file.allowed_users,
+    };
+  }
+  const botToken = section.bot_token;
+  const appToken = section.app_token;
+  const allowedUsers = section.allowed_users ?? [];
 
   if (!botToken) throw new Error(`SLACK_BOT_TOKEN is not set (or bot_token in ${configPath})`);
   return { botToken, ...(appToken ? { appToken } : {}), allowedUsers };

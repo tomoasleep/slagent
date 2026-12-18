@@ -10,7 +10,7 @@ slagent runs on Node.js 24 or later. There is no npm release yet, so run it from
 
 ```bash
 pnpm install
-alias slagent="node $PWD/src/cli.ts"
+ln -s "$PWD/src/cli.ts" ~/.local/bin/slagent   # any directory on your PATH
 ```
 
 1. Create a Slack app from the manifest:
@@ -123,6 +123,40 @@ For every message sent to the agent, the daemon:
 Messages that arrive while the same thread is busy are queued. The stop button sends `SIGINT` to the command's process group. Because the context variables are set, the command can call `slagent ask` to ask a question in the same thread.
 
 Set `SLAGENT_DEBUG=1` to log every Socket Mode envelope the daemon receives.
+
+## Profiles
+
+Keep several Slack apps or workspaces in one config file. The top-level keys are the default profile; named profiles go under `[profiles.NAME]`:
+
+```toml
+bot_token = "xoxb-..."
+app_token = "xapp-..."
+allowed_users = ["U012ABCDEF"]
+
+[profiles.work]
+bot_token = "xoxb-..."
+app_token = "xapp-..."
+allowed_users = ["U098ZYXWVU"]
+```
+
+Select a profile with `--profile NAME` anywhere on the command line, or with `SLAGENT_PROFILE`. Each profile has its own daemon, socket, and database, so start one daemon per profile you use:
+
+```bash
+slagent daemon &                   # default
+slagent --profile work daemon &    # work
+slagent --profile work ask --channel U098ZYXWVU --text "Ship it?" --choice yes --choice no
+```
+
+`SLACK_BOT_TOKEN`, `SLACK_APP_TOKEN`, and `SLAGENT_ALLOWED_USERS` override the file only for the default profile. Commands started by `daemon --exec` inherit the daemon's profile.
+
+## Using slagent from AI agents
+
+- `slagent help` prints the full reference (commands, JSON output, exit codes, environment variables) in one page, so an agent can learn the tool by running it.
+- [`skills/slagent/SKILL.md`](skills/slagent/SKILL.md) is an [Agent Skill](https://agentskills.io) that tells an agent when to ask a human on Slack and how to read the answer. Copy or link it into your agent's skills directory, for example:
+
+  ```bash
+  ln -s "$PWD/skills/slagent" ~/.claude/skills/slagent
+  ```
 
 ## License
 

@@ -59,6 +59,22 @@ describe("ExecRunner", () => {
     expect(streamed(api)).toBe("D1 1800.1 U1 D1:1800.1\n");
   });
 
+  test("the command inherits the daemon's profile so slagent calls reach the same daemon", async () => {
+    const before = process.env.SLAGENT_PROFILE;
+    process.env.SLAGENT_PROFILE = "work";
+    try {
+      const { api, runner } = setup('echo "$SLAGENT_PROFILE"');
+
+      runner.handle(message("hi"));
+      await runner.idle();
+
+      expect(streamed(api)).toBe("work\n");
+    } finally {
+      if (before === undefined) delete process.env.SLAGENT_PROFILE;
+      else process.env.SLAGENT_PROFILE = before;
+    }
+  });
+
   test("queues a message that arrives while the same thread is running", async () => {
     const { api, runner } = setup("sleep 0.2; cat");
 
