@@ -1,11 +1,17 @@
 import { request } from "node:http";
 import type { toEventOutput, toOutput } from "./output.ts";
+import { profileName } from "./paths.ts";
 import type { AskInput } from "./questions.ts";
 
 export type QuestionOutput = ReturnType<typeof toOutput>;
 export type EventOutput = ReturnType<typeof toEventOutput>;
 
 export class DaemonUnavailableError extends Error {}
+
+const daemonCommand = () => {
+  const profile = profileName();
+  return profile ? `slagent --profile ${profile} daemon` : "slagent daemon";
+};
 
 export class IpcClient {
   private socketPath: string;
@@ -74,7 +80,7 @@ export class IpcClient {
         if (err.code !== "ENOENT" && err.code !== "ECONNREFUSED") return reject(err);
         reject(
           new DaemonUnavailableError(
-            `cannot connect to the slagent daemon at ${this.socketPath}. Start it with \`slagent daemon\`.`,
+            `cannot connect to the slagent daemon at ${this.socketPath}. Start it with \`${daemonCommand()}\`.`,
           ),
         );
       });

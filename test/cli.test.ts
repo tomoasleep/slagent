@@ -287,6 +287,7 @@ describe("slagent --profile", () => {
 
     expect(exitCode).toBe(4);
     expect(stderr).toContain(join(dir, "slagent", "profiles", "work", "daemon.sock"));
+    expect(stderr).toContain("slagent --profile work daemon");
   });
 
   test("--profile works after the command too", async () => {
