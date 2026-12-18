@@ -1,6 +1,6 @@
 import { mkdirSync } from "node:fs";
 import { SocketModeClient } from "@slack/socket-mode";
-import { loadConfig } from "./config.ts";
+import { daemonConfig, loadConfig } from "./config.ts";
 import { startIpcServer } from "./ipc-server.ts";
 import { databasePath, socketPath, stateDir } from "./paths.ts";
 import { Questions } from "./questions.ts";
@@ -9,7 +9,7 @@ import { wireSocket } from "./socket-wiring.ts";
 import { Store } from "./store.ts";
 
 export const runDaemon = async () => {
-  const config = loadConfig();
+  const config = daemonConfig(loadConfig());
   mkdirSync(stateDir(), { recursive: true, mode: 0o700 });
 
   const questions = new Questions({

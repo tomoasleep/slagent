@@ -86,13 +86,22 @@ const USAGE = `usage:
   slagent ask --text <text> --choice <value[=label]>... [--channel C] [--thread TS] [--from U]... [--expires 1h] [--wait] [--timeout 30m]
   slagent answer get <id>
   slagent answer wait <id> [--timeout 30m]
-  slagent answer cancel <id>`;
+  slagent answer cancel <id>
+  slagent session start --title <title> [--channel C|U] [--user U]
+  slagent session status <processing|active|suspended|closed> [--channel C] [--thread TS]
+  slagent session rename <title> [--channel C] [--thread TS]
+  <command> | slagent stream [--channel C] [--thread TS] [--status active]`;
 
 const main = async (argv: string[]): Promise<number> => {
   const [command, ...rest] = argv;
   if (command === "manifest") {
     const { manifest } = await import("./manifest.ts");
     console.log(JSON.stringify(manifest(rest[0] ?? "slagent"), null, 2));
+    return EXIT.ok;
+  }
+  if (command === "session" || command === "stream") {
+    const send = await import("./send-commands.ts");
+    await send[command](rest);
     return EXIT.ok;
   }
   if (command === "daemon") {

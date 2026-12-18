@@ -5,8 +5,12 @@ import { parse } from "smol-toml";
 
 export interface Config {
   botToken: string;
-  appToken: string;
+  appToken?: string;
   allowedUsers: string[];
+}
+
+export interface DaemonConfig extends Config {
+  appToken: string;
 }
 
 interface ConfigFile {
@@ -39,9 +43,14 @@ export const loadConfig = ({
       .filter(Boolean) ?? file.allowed_users ?? [];
 
   if (!botToken) throw new Error(`SLACK_BOT_TOKEN is not set (or bot_token in ${configPath})`);
+  return { botToken, ...(appToken ? { appToken } : {}), allowedUsers };
+};
+
+export const daemonConfig = (config: Config, configPath = defaultConfigPath()): DaemonConfig => {
+  const { appToken } = config;
   if (!appToken) throw new Error(`SLACK_APP_TOKEN is not set (or app_token in ${configPath})`);
-  if (allowedUsers.length === 0) {
+  if (config.allowedUsers.length === 0) {
     throw new Error(`allowed_users is empty: set SLAGENT_ALLOWED_USERS or allowed_users in ${configPath}`);
   }
-  return { botToken, appToken, allowedUsers };
+  return { ...config, appToken };
 };

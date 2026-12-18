@@ -2,7 +2,7 @@
 
 Use Slack's Agent Sessions UI from the command line: ask a human a question with buttons, then wait for the answer or poll it later.
 
-> Status: early development. Only `ask` / `answer` with choice buttons is implemented.
+> Status: early development. Implemented: `ask` / `answer` with choice buttons, `session`, and `stream`.
 
 ## Setup
 
@@ -63,6 +63,22 @@ Each `answer` command prints one line of JSON:
 | 4 | daemon not running |
 
 Inside a command started by slagent, `--channel` and `--thread` default to `SLAGENT_CHANNEL` and `SLAGENT_THREAD_TS`.
+
+### Sessions and streaming
+
+These commands only send, so they need the bot token but not the daemon.
+
+```bash
+slagent session start --channel U012ABCDEF --title "Deploy"   # prints {"channel":"D...","thread_ts":"..."}
+export SLAGENT_CHANNEL=D... SLAGENT_THREAD_TS=...
+slagent session status processing        # processing / active / suspended / closed
+make test 2>&1 | slagent stream --status active
+slagent session rename "Deploy (done)"
+```
+
+`session start` posts the title as the thread root and opens an agent session on it. Pass a user ID as `--channel` to start it in that user's DM with the app.
+
+`stream` sends stdin line by line as one streaming reply, batching lines that arrive within 0.5 seconds. Slack ends a stream after 10 minutes, so a longer stream is reopened in the same thread every 9 minutes.
 
 ## License
 

@@ -163,3 +163,37 @@ describe("slagent ask / answer", () => {
     expect(stderr).toContain("slagent daemon");
   });
 });
+
+describe("slagent session / stream", () => {
+  const send = (args: string[], env: Record<string, string> = {}) =>
+    run(args, { SLACK_BOT_TOKEN: "xoxb-test", SLAGENT_CHANNEL: "", SLAGENT_THREAD_TS: "", ...env });
+
+  test("session status rejects an unknown status before calling Slack", async () => {
+    const { exitCode, stderr } = await send(["session", "status", "done", "--channel", "D1", "--thread", "1.1"]);
+
+    expect(exitCode).toBe(1);
+    expect(stderr).toContain("processing, active, suspended, closed");
+  });
+
+  test("session status needs the session thread", async () => {
+    const { exitCode, stderr } = await send(["session", "status", "active", "--channel", "D1"]);
+
+    expect(exitCode).toBe(1);
+    expect(stderr).toContain("SLAGENT_THREAD_TS");
+  });
+
+  test("session start needs a title", async () => {
+    const { exitCode, stderr } = await send(["session", "start", "--channel", "U1"]);
+
+    expect(exitCode).toBe(1);
+    expect(stderr).toContain("--title");
+  });
+
+  test("stream needs the session thread", async () => {
+    const { exitCode, stderr } = await send(["stream"], { SLAGENT_CHANNEL: "D1" });
+
+    expect(exitCode).toBe(1);
+    expect(stderr).toContain("SLAGENT_THREAD_TS");
+  });
+});
+

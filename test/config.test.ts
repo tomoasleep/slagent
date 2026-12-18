@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import { chmodSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { loadConfig } from "../src/config.ts";
+import { daemonConfig, loadConfig } from "../src/config.ts";
 
 let dir: string;
 let configPath: string;
@@ -51,15 +51,23 @@ describe("loadConfig", () => {
     expect(() => loadConfig({ env: {}, configPath })).toThrow(/0600/);
   });
 
-  test("refuses to start without allowed users", () => {
-    expect(() => loadConfig({ env: { SLACK_BOT_TOKEN: "xoxb", SLACK_APP_TOKEN: "xapp" }, configPath })).toThrow(
-      /allowed_users/,
-    );
+  test("commands that only send need just the bot token", () => {
+    expect(loadConfig({ env: { SLACK_BOT_TOKEN: "xoxb" }, configPath })).toEqual({ botToken: "xoxb", allowedUsers: [] });
   });
 
-  test("names the missing token", () => {
-    expect(() => loadConfig({ env: { SLACK_BOT_TOKEN: "xoxb", SLAGENT_ALLOWED_USERS: "U1" }, configPath })).toThrow(
-      /SLACK_APP_TOKEN/,
-    );
+  test("names the missing bot token", () => {
+    expect(() => loadConfig({ env: {}, configPath })).toThrow(/SLACK_BOT_TOKEN/);
+  });
+
+  test("the daemon refuses to start without allowed users", () => {
+    const config = loadConfig({ env: { SLACK_BOT_TOKEN: "xoxb", SLACK_APP_TOKEN: "xapp" }, configPath });
+
+    expect(() => daemonConfig(config, configPath)).toThrow(/allowed_users/);
+  });
+
+  test("the daemon names the missing app token", () => {
+    const config = loadConfig({ env: { SLACK_BOT_TOKEN: "xoxb", SLAGENT_ALLOWED_USERS: "U1" }, configPath });
+
+    expect(() => daemonConfig(config, configPath)).toThrow(/SLACK_APP_TOKEN/);
   });
 });
