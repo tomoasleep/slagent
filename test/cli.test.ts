@@ -1,0 +1,165 @@
+import { afterEach, beforeEach, describe, expect, test } from "vitest";
+import { spawn } from "node:child_process";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
+import { type IpcServer, startIpcServer } from "../src/ipc-server.ts";
+import { Questions } from "../src/questions.ts";
+import type { SlackApi } from "../src/slack-api.ts";
+import { Store } from "../src/store.ts";
+
+class FakeSlackApi implements SlackApi {
+  posted: { channel: string; threadTs?: string; text: string; blocks: unknown[] }[] = [];
+  async postMessage(msg: { channel: string; threadTs?: string; text: string; blocks: unknown[] }) {
+    this.posted.push(msg);
+    return { ts: `1800.${this.posted.length}`, channel: msg.channel.startsWith("U") ? `D_${msg.channel}` : msg.channel };
+  }
+  async updateMessage() {}
+}
+
+let dir: string;
+let socketPath: string;
+let questions: Questions;
+let slack: FakeSlackApi;
+let server: IpcServer;
+
+beforeEach(async () => {
+  dir = mkdtempSync(join(tmpdir(), "slagent-test-"));
+  socketPath = join(dir, "daemon.sock");
+  slack = new FakeSlackApi();
+  questions = new Questions({ store: new Store(":memory:"), slack, allowedUsers: ["U_OK"] });
+  server = await startIpcServer({ questions, socketPath });
+});
+
+afterEach(async () => {
+  await server.stop();
+  rmSync(dir, { recursive: true, force: true });
+});
+
+const run = (args: string[], env: Record<string, string> = {}) =>
+  new Promise<{ stdout: string; stderr: string; exitCode: number | null }>((resolve) => {
+    const proc = spawn(process.execPath, [join(import.meta.dirname, "../src/cli.ts"), ...args], {
+      env: { ...process.env, SLAGENT_SOCKET: socketPath, ...env },
+    });
+    let stdout = "";
+    let stderr = "";
+    proc.stdout.on("data", (d) => (stdout += d));
+    proc.stderr.on("data", (d) => (stderr += d));
+    proc.on("close", (exitCode) => resolve({ stdout: stdout.trim(), stderr, exitCode }));
+  });
+
+const click = (id: string, value: string) =>
+  questions.handleInteraction({
+    type: "block_actions",
+    user: { id: "U_OK" },
+    actions: [{ block_id: `slagent:${id}`, action_id: "choice_0", value }],
+  });
+
+describe("slagent ask / answer", () => {
+  test("ask prints only the question id", async () => {
+    const { stdout, exitCode } = await run(["ask", "--channel", "C1", "--thread", "1717.12", "--text", "deploy?", "--choice", "yes", "--choice", "no=No way"]);
+
+    expect(exitCode).toBe(0);
+    expect(stdout).toMatch(/^q_[0-9a-f-]+$/);
+    expect(slack.posted[0]).toMatchObject({ channel: "C1", threadTs: "1717.12", text: "deploy?" });
+    expect(JSON.stringify(slack.posted[0]?.blocks)).toContain("No way");
+  });
+
+  test("channel and thread default to SLAGENT_CHANNEL / SLAGENT_THREAD_TS", async () => {
+    await run(["ask", "--text", "deploy?", "--choice", "yes"], { SLAGENT_CHANNEL: "D9", SLAGENT_THREAD_TS: "1717.99" });
+
+    expect(slack.posted[0]).toMatchObject({ channel: "D9", threadTs: "1717.99" });
+  });
+
+  test("answer get prints the pending state with exit code 0", async () => {
+    const { id } = await questions.ask({ channel: "C1", threadTs: "1717.12", text: "deploy?", choices: [{ value: "yes" }] });
+
+    const { stdout, exitCode } = await run(["answer", "get", id]);
+
+    expect(exitCode).toBe(0);
+    expect(JSON.parse(stdout)).toEqual({ id, status: "pending", channel: "C1", thread_ts: "1717.12" });
+  });
+
+  test("answer wait prints the answer once it arrives", async () => {
+    const { id } = await questions.ask({ channel: "C1", text: "deploy?", choices: [{ value: "yes" }] });
+
+    const waiting = run(["answer", "wait", id, "--timeout", "5s"]);
+    await sleep(300);
+    await click(id, "yes");
+    const { stdout, exitCode } = await waiting;
+
+    expect(exitCode).toBe(0);
+    expect(JSON.parse(stdout)).toMatchObject({ id, status: "answered", answer: { value: "yes", user: "U_OK" } });
+  });
+
+  test("answer wait keeps waiting across several long-poll slices", async () => {
+    const { id } = await questions.ask({ channel: "C1", text: "deploy?", choices: [{ value: "yes" }] });
+
+    const waiting = run(["answer", "wait", id, "--timeout", "5s"], { SLAGENT_LONG_POLL_MS: "100" });
+    await sleep(600);
+    await click(id, "yes");
+    const { stdout, exitCode } = await waiting;
+
+    expect(exitCode).toBe(0);
+    expect(JSON.parse(stdout)).toMatchObject({ status: "answered" });
+  });
+
+  test("answer wait exits with 2 on timeout", async () => {
+    const { id } = await questions.ask({ channel: "C1", text: "deploy?", choices: [{ value: "yes" }] });
+
+    const { stdout, exitCode } = await run(["answer", "wait", id, "--timeout", "100ms"]);
+
+    expect(exitCode).toBe(2);
+    expect(JSON.parse(stdout)).toMatchObject({ status: "pending" });
+  });
+
+  test("ask --wait registers and waits in one command", async () => {
+    const waiting = run(["ask", "--channel", "C1", "--text", "deploy?", "--choice", "yes", "--wait", "--timeout", "5s"]);
+    while (slack.posted.length === 0) await sleep(20);
+    const id = JSON.stringify(slack.posted[0]?.blocks).match(/slagent:(q_[0-9a-f-]+)/)?.[1] ?? "";
+    await click(id, "yes");
+    const { stdout, exitCode } = await waiting;
+
+    expect(exitCode).toBe(0);
+    expect(JSON.parse(stdout)).toMatchObject({ id, status: "answered" });
+  });
+
+  test("answer cancel exits with 3 and reports cancelled", async () => {
+    const { id } = await questions.ask({ channel: "C1", text: "deploy?", choices: [{ value: "yes" }] });
+
+    const { stdout, exitCode } = await run(["answer", "cancel", id]);
+
+    expect(exitCode).toBe(3);
+    expect(JSON.parse(stdout)).toMatchObject({ status: "cancelled" });
+  });
+
+  test("an unknown id exits with 1", async () => {
+    const { exitCode, stderr } = await run(["answer", "get", "q_missing"]);
+
+    expect(exitCode).toBe(1);
+    expect(stderr).toContain("q_missing");
+  });
+
+  test("a second daemon refuses to take over a live socket", async () => {
+    await expect(startIpcServer({ questions, socketPath })).rejects.toThrow(/already running/);
+    const { id } = await questions.ask({ channel: "C1", text: "deploy?", choices: [{ value: "yes" }] });
+    expect((await run(["answer", "get", id])).exitCode).toBe(0);
+  });
+
+  test("a stale socket file is replaced", async () => {
+    await server.stop();
+    writeFileSync(socketPath, "");
+    server = await startIpcServer({ questions, socketPath });
+    const { id } = await questions.ask({ channel: "C1", text: "deploy?", choices: [{ value: "yes" }] });
+
+    expect((await run(["answer", "get", id])).exitCode).toBe(0);
+  });
+
+  test("exits with 4 when the daemon is not running", async () => {
+    const { exitCode, stderr } = await run(["answer", "get", "q_x"], { SLAGENT_SOCKET: join(dir, "none.sock") });
+
+    expect(exitCode).toBe(4);
+    expect(stderr).toContain("slagent daemon");
+  });
+});
