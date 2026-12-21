@@ -8,6 +8,8 @@ export type EventOutput = ReturnType<typeof toEventOutput>;
 
 export class DaemonUnavailableError extends Error {}
 
+const CONNECTION_LOST = new Set(["ENOENT", "ECONNREFUSED", "ECONNRESET"]);
+
 export const daemonCommand = () => {
   const profile = profileName();
   return profile ? `slagent --profile ${profile} daemon` : "slagent daemon";
@@ -16,10 +18,12 @@ export const daemonCommand = () => {
 export class IpcClient {
   private socketPath: string;
   private longPollMs: number;
+  private reconnect?: () => Promise<void>;
 
-  constructor(socketPath: string, longPollMs = 60_000) {
+  constructor(socketPath: string, longPollMs = 60_000, reconnect?: () => Promise<void>) {
     this.socketPath = socketPath;
     this.longPollMs = longPollMs;
+    this.reconnect = reconnect;
   }
 
   ask(input: AskInput): Promise<{ id: string }> {
@@ -60,7 +64,19 @@ export class IpcClient {
     return this.request("POST", `/questions/${encodeURIComponent(id)}/cancel`);
   }
 
-  private request<T>(method: string, path: string, body?: unknown): Promise<T> {
+  private async request<T>(method: string, path: string, body?: unknown): Promise<T> {
+    try {
+      return await this.send<T>(method, path, body);
+    } catch (err) {
+      if (method !== "GET" || !this.reconnect || !CONNECTION_LOST.has((err as NodeJS.ErrnoException).code ?? "")) {
+        throw err;
+      }
+      await this.reconnect();
+      return this.send<T>(method, path, body);
+    }
+  }
+
+  private send<T>(method: string, path: string, body?: unknown): Promise<T> {
     return new Promise<T>((resolve, reject) => {
       const req = request(
         {
@@ -81,12 +97,11 @@ export class IpcClient {
         },
       );
       req.on("error", (err: NodeJS.ErrnoException) => {
-        if (err.code !== "ENOENT" && err.code !== "ECONNREFUSED") return reject(err);
-        reject(
-          new DaemonUnavailableError(
-            `cannot connect to the slagent daemon at ${this.socketPath}. Start it with \`${daemonCommand()}\`.`,
-          ),
+        if (!CONNECTION_LOST.has(err.code ?? "")) return reject(err);
+        const lost = new DaemonUnavailableError(
+          `cannot reach the slagent daemon at ${this.socketPath}. Start it with \`${daemonCommand()}\`.`,
         );
+        reject(Object.assign(lost, { code: err.code }));
       });
       req.end(body === undefined ? undefined : JSON.stringify(body));
     });

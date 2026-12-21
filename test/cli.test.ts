@@ -283,7 +283,7 @@ describe("slagent events", () => {
 
   test("--follow prints events as they arrive", async () => {
     const proc = spawn(process.execPath, [join(import.meta.dirname, "../src/cli.ts"), "events", "--follow"], {
-      env: { ...process.env, SLAGENT_SOCKET: socketPath, SLAGENT_LONG_POLL_MS: "200" },
+      env: { ...process.env, SLAGENT_SOCKET: socketPath, SLAGENT_LONG_POLL_MS: "200", XDG_CONFIG_HOME: dir },
     });
     const firstLine = new Promise<string>((resolve) => {
       let out = "";
@@ -371,6 +371,27 @@ describe("slagent daemon stop / restart", () => {
     expect(shutdownRequested).toBe(true);
     expect(exitCode).toBe(4);
     expect(stderr).toContain("SLACK_BOT_TOKEN is not set");
+  });
+});
+
+describe("waiting across a daemon restart", () => {
+  const restartDaemon = async () => {
+    await server.stop();
+    server = await startIpcServer({ questions, events, socketPath });
+  };
+
+  test("answer wait reconnects to the new daemon and still gets the answer", async () => {
+    const { id } = await questions.ask({ channel: "C1", text: "Deploy?", choices: [{ value: "yes" }] });
+    const waiting = run(["answer", "wait", id, "--timeout", "30s"], { SLAGENT_LONG_POLL_MS: "200", XDG_STATE_HOME: dir });
+    await sleep(600);
+
+    await restartDaemon();
+    await sleep(300);
+    await click(id, "yes");
+
+    const { stdout, exitCode } = await waiting;
+    expect(exitCode).toBe(0);
+    expect(JSON.parse(stdout)).toMatchObject({ status: "answered", answer: { value: "yes" } });
   });
 });
 
