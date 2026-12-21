@@ -31,11 +31,7 @@ ln -s "$PWD/src/cli.ts" ~/.local/bin/slagent   # any directory on your PATH
 
    The environment variables are `SLACK_BOT_TOKEN`, `SLACK_APP_TOKEN`, and `SLAGENT_ALLOWED_USERS` (comma-separated).
 
-4. Start the daemon. It holds the only Socket Mode connection, because Slack delivers each payload to just one of the open connections.
-
-   ```bash
-   slagent daemon
-   ```
+4. That's it. `ask`, `answer`, and `events` start the daemon in the background when it is not running, and it keeps running after they exit. The daemon holds the only Socket Mode connection, because Slack delivers each payload to just one of the open connections. Its output goes to `~/.local/state/slagent/daemon.log`; run `slagent daemon` in a terminal instead to watch it.
 
 ## Usage
 
@@ -71,7 +67,7 @@ Each `answer` command prints one line of JSON:
 | 1 | error |
 | 2 | `wait` timed out |
 | 3 | expired or cancelled |
-| 4 | daemon not running |
+| 4 | the daemon is not running and could not be started |
 
 Inside a command started by slagent, `--channel` and `--thread` default to `SLAGENT_CHANNEL` and `SLAGENT_THREAD_TS`.
 
@@ -139,11 +135,9 @@ app_token = "xapp-..."
 allowed_users = ["U098ZYXWVU"]
 ```
 
-Select a profile with `--profile NAME` anywhere on the command line, or with `SLAGENT_PROFILE`. Each profile has its own daemon, socket, and database, so start one daemon per profile you use:
+Select a profile with `--profile NAME` anywhere on the command line, or with `SLAGENT_PROFILE`. Each profile has its own daemon, socket, and database, and each daemon starts on first use:
 
 ```bash
-slagent daemon &                   # default
-slagent --profile work daemon &    # work
 slagent --profile work ask --channel U098ZYXWVU --text "Ship it?" --choice yes --choice no
 ```
 

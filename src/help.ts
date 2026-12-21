@@ -3,7 +3,7 @@ export const HELP = `slagent - use Slack's agent UI (questions, sessions, stream
 USAGE
   slagent [--profile NAME] <command> [options]
 
-ASK A HUMAN (needs a running daemon)
+ASK A HUMAN (starts the daemon if it is not running)
   slagent ask --text TEXT --choice VALUE[=LABEL]... [--input LABEL] [options]
   slagent ask --blocks FILE|- --answer-action ACTION_ID [--text FALLBACK] [options]
       Posts a question and prints its id. With --wait, waits and prints the answer
@@ -26,7 +26,7 @@ ASK A HUMAN (needs a running daemon)
   status is pending, answered, expired or cancelled. answer.value is the button
   value, the selected option value, or the text typed into the modal.
 
-READ WHAT PEOPLE SEND (needs a running daemon)
+READ WHAT PEOPLE SEND (starts the daemon if it is not running)
   slagent events [--since CURSOR] [--follow]
       Prints DMs and mentions from allowed users, and stop-button presses, as JSON
       lines: {"cursor":3,"type":"message"|"stopped","channel":"D...","thread_ts":"...",
@@ -47,7 +47,9 @@ SEND TO AN AGENT SESSION (bot token only, no daemon)
 
 DAEMON
   slagent daemon [--exec COMMAND]
-      Holds the Socket Mode connection; ask, answer and events talk to it. With
+      Holds the Socket Mode connection; ask, answer and events talk to it, and
+      start it in the background (logging to daemon.log in the state directory)
+      when it is not running. Run it yourself to see its output, or for --exec. With
       --exec, runs COMMAND (via sh -c) for every message sent to the agent: the
       message text is on stdin, stdout is streamed back into the thread, and the
       session shows processing until the command exits. The stop button sends
@@ -59,7 +61,7 @@ DAEMON
 PROFILES
   --profile NAME (anywhere on the command line) or SLAGENT_PROFILE selects
   [profiles.NAME] in the config file; without it the top-level keys are used.
-  Each profile has its own daemon, so run "slagent --profile NAME daemon" for it.
+  Each profile has its own daemon, socket and database.
 
 CONFIGURATION
   $XDG_CONFIG_HOME/slagent/config.toml (default ~/.config/slagent/config.toml, mode 0600):
@@ -77,7 +79,7 @@ EXIT CODES
   1  error
   2  "wait" timed out
   3  the question expired or was cancelled
-  4  no daemon is running for this profile
+  4  the daemon for this profile is not running and could not be started
 
 EXAMPLE
   id=$(slagent ask --channel "$ME" --text "Deploy to production?" --choice yes --choice no)

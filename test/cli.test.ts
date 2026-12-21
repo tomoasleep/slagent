@@ -44,7 +44,15 @@ afterEach(async () => {
 const run = (args: string[], env: Record<string, string> = {}) =>
   new Promise<{ stdout: string; stderr: string; exitCode: number | null }>((resolve) => {
     const proc = spawn(process.execPath, [join(import.meta.dirname, "../src/cli.ts"), ...args], {
-      env: { ...process.env, SLAGENT_SOCKET: socketPath, ...env },
+      env: {
+        ...process.env,
+        SLAGENT_SOCKET: socketPath,
+        XDG_CONFIG_HOME: dir,
+        SLACK_BOT_TOKEN: "",
+        SLACK_APP_TOKEN: "",
+        SLAGENT_PROFILE: "",
+        ...env,
+      },
     });
     let stdout = "";
     let stderr = "";
@@ -185,11 +193,15 @@ describe("slagent ask / answer", () => {
     expect((await run(["answer", "get", id])).exitCode).toBe(0);
   });
 
-  test("exits with 4 when the daemon is not running", async () => {
-    const { exitCode, stderr } = await run(["answer", "get", "q_x"], { SLAGENT_SOCKET: join(dir, "none.sock") });
+  test("starts the daemon when none is running, and exits with 4 and the reason when it cannot", async () => {
+    const { exitCode, stderr } = await run(["answer", "get", "q_x"], {
+      SLAGENT_SOCKET: join(dir, "none.sock"),
+      XDG_STATE_HOME: dir,
+    });
 
     expect(exitCode).toBe(4);
-    expect(stderr).toContain("slagent daemon");
+    expect(stderr).toContain("SLACK_BOT_TOKEN is not set");
+    expect(stderr).toContain(join(dir, "slagent", "daemon.log"));
   });
 });
 

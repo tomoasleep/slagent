@@ -8,7 +8,7 @@ export interface IpcServer {
   stop(): Promise<void>;
 }
 
-const isLive = (socketPath: string) =>
+export const isLive = (socketPath: string) =>
   new Promise<boolean>((resolve) => {
     request({ socketPath, path: "/" }, (res) => {
       res.resume();

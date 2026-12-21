@@ -9,7 +9,7 @@ description: Ask a human a question on Slack and wait for the answer, or report 
 
 ## Before you start
 
-- Commands that ask or read (`ask`, `answer`, `events`) need a running daemon. If one exits with code 4, no daemon runs for this profile: tell the user to start `slagent daemon` (or `slagent --profile NAME daemon`). Do not start a daemon yourself unless the user asked you to; it holds the app's only Socket Mode connection.
+- Commands that ask or read (`ask`, `answer`, `events`) talk to a daemon, and start it in the background if it is not running. Exit code 4 means the daemon could not start; the message says why (usually missing tokens in the config). Tell the user the reason instead of retrying.
 - Commands that only send (`session`, `stream`, `post`) need just the bot token.
 - If the user named a profile, pass `--profile NAME` on every call, or set `SLAGENT_PROFILE`.
 - Where to post: inside a command started by `slagent daemon --exec`, `SLAGENT_CHANNEL` and `SLAGENT_THREAD_TS` already point at the thread the user wrote in, so omit `--channel` and `--thread`. Otherwise ask the user for a channel ID or their Slack user ID (a user ID posts to their DM with the app).

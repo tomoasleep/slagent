@@ -8,7 +8,7 @@ export type EventOutput = ReturnType<typeof toEventOutput>;
 
 export class DaemonUnavailableError extends Error {}
 
-const daemonCommand = () => {
+export const daemonCommand = () => {
   const profile = profileName();
   return profile ? `slagent --profile ${profile} daemon` : "slagent daemon";
 };

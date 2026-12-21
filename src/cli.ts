@@ -130,6 +130,10 @@ const main = async (argv: string[]): Promise<number> => {
   }
   const longPollMs = process.env.SLAGENT_LONG_POLL_MS ? Number(process.env.SLAGENT_LONG_POLL_MS) : undefined;
   const client = new IpcClient(socketPath(), longPollMs);
+  if (command === "ask" || command === "answer" || command === "events") {
+    const { ensureDaemon, spawnDaemon } = await import("./autostart.ts");
+    await ensureDaemon(socketPath(), spawnDaemon);
+  }
   switch (command) {
     case "ask":
       return ask(client, rest);
