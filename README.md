@@ -31,7 +31,7 @@ ln -s "$PWD/src/cli.ts" ~/.local/bin/slagent   # any directory on your PATH
 
    The environment variables are `SLACK_BOT_TOKEN`, `SLACK_APP_TOKEN`, and `SLAGENT_ALLOWED_USERS` (comma-separated).
 
-4. That's it. `ask`, `answer`, and `events` start the daemon in the background when it is not running, and it keeps running after they exit. The daemon holds the only Socket Mode connection, because Slack delivers each payload to just one of the open connections. Its output goes to `~/.local/state/slagent/daemon.log`; run `slagent daemon` in a terminal instead to watch it.
+4. That's it. `ask`, `answer`, and `events` start the daemon in the background when it is not running, and it keeps running after they exit. The daemon holds the only Socket Mode connection, because Slack delivers each payload to just one of the open connections. Its output goes to `~/.local/state/slagent/daemon.log`; run `slagent daemon` in a terminal instead to watch it. After changing the config or updating slagent, run `slagent daemon restart`; `slagent daemon stop` stops it.
 
 ## Usage
 

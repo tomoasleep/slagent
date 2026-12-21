@@ -3,7 +3,7 @@ import { closeSync, mkdirSync, openSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
-import { DaemonUnavailableError, daemonCommand } from "./ipc-client.ts";
+import { DaemonUnavailableError, daemonCommand, IpcClient } from "./ipc-client.ts";
 import { isLive } from "./ipc-server.ts";
 import { stateDir } from "./paths.ts";
 
@@ -54,4 +54,15 @@ export const spawnDaemon = (): StartedDaemon => {
       child.once("exit", () => resolve(`${lastError(logPath)} (log: ${logPath}; run \`${daemonCommand()}\` to retry)`)),
     ),
   };
+};
+
+export const stopDaemon = async (socketPath: string, timeoutMs = 10_000): Promise<boolean> => {
+  if (!(await isLive(socketPath))) return false;
+  await new IpcClient(socketPath).shutdown();
+  const deadline = Date.now() + timeoutMs;
+  while (await isLive(socketPath)) {
+    if (Date.now() >= deadline) throw new Error(`the slagent daemon for ${socketPath} did not stop within ${timeoutMs / 1000}s`);
+    await sleep(100);
+  }
+  return true;
 };

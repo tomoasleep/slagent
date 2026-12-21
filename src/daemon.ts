@@ -27,9 +27,19 @@ export const runDaemon = async ({ exec }: { exec?: string } = {}) => {
   const events = new Events({ store, allowedUsers: config.allowedUsers });
   const runner = exec ? new ExecRunner({ api: slack, command: exec, onError: report }) : undefined;
   if (runner) events.subscribe((event) => runner.handle(event));
-  const server = await startIpcServer({ questions, events, socketPath: socketPath() });
-
   const socket = new SocketModeClient({ appToken: config.appToken });
+  let markStopped = () => {};
+  const stopped = new Promise<void>((resolve) => (markStopped = resolve));
+  const stop = async () => {
+    runner?.shutdown();
+    await socket.disconnect();
+    await server.stop();
+    markStopped();
+  };
+  const server = await startIpcServer({ questions, events, socketPath: socketPath(), onShutdown: stop });
+  process.once("SIGINT", stop);
+  process.once("SIGTERM", stop);
+
   wireSocket(
     {
       onEnvelope: (handler) =>
@@ -43,15 +53,5 @@ export const runDaemon = async ({ exec }: { exec?: string } = {}) => {
   );
   await socket.start();
   console.error(`slagent: daemon listening on ${socketPath()}`);
-
-  await new Promise<void>((resolve) => {
-    const stop = async () => {
-      runner?.shutdown();
-      await server.stop();
-      await socket.disconnect();
-      resolve();
-    };
-    process.once("SIGINT", stop);
-    process.once("SIGTERM", stop);
-  });
+  await stopped;
 };

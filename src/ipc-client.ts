@@ -52,6 +52,10 @@ export class IpcClient {
     return this.longPollMs;
   }
 
+  shutdown(): Promise<{ ok: boolean }> {
+    return this.request("POST", "/shutdown");
+  }
+
   cancel(id: string): Promise<QuestionOutput> {
     return this.request("POST", `/questions/${encodeURIComponent(id)}/cancel`);
   }

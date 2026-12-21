@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import { spawn } from "node:child_process";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -26,6 +26,7 @@ let questions: Questions;
 let events: Events;
 let slack: FakeSlackApi;
 let server: IpcServer;
+let shutdownRequested: boolean;
 
 beforeEach(async () => {
   dir = mkdtempSync(join(tmpdir(), "slagent-test-"));
@@ -33,7 +34,16 @@ beforeEach(async () => {
   slack = new FakeSlackApi();
   questions = new Questions({ store: new Store(":memory:"), slack, allowedUsers: ["U_OK"] });
   events = new Events({ store: new Store(":memory:"), allowedUsers: ["U_OK"] });
-  server = await startIpcServer({ questions, events, socketPath });
+  shutdownRequested = false;
+  server = await startIpcServer({
+    questions,
+    events,
+    socketPath,
+    onShutdown: async () => {
+      shutdownRequested = true;
+      await server.stop();
+    },
+  });
 });
 
 afterEach(async () => {
@@ -336,6 +346,31 @@ describe("slagent help", () => {
 
     expect(exitCode).toBe(1);
     expect(stderr).toContain("slagent help");
+  });
+});
+
+describe("slagent daemon stop / restart", () => {
+  test("stop shuts down the running daemon and waits until its socket is gone", async () => {
+    const { exitCode } = await run(["daemon", "stop"]);
+
+    expect(exitCode).toBe(0);
+    expect(shutdownRequested).toBe(true);
+    expect(existsSync(socketPath)).toBe(false);
+  });
+
+  test("stop succeeds when no daemon is running", async () => {
+    const { exitCode, stderr } = await run(["daemon", "stop"], { SLAGENT_SOCKET: join(dir, "none.sock") });
+
+    expect(exitCode).toBe(0);
+    expect(stderr).toContain("not running");
+  });
+
+  test("restart stops the daemon and starts a new one in the background", async () => {
+    const { exitCode, stderr } = await run(["daemon", "restart"], { XDG_STATE_HOME: dir });
+
+    expect(shutdownRequested).toBe(true);
+    expect(exitCode).toBe(4);
+    expect(stderr).toContain("SLACK_BOT_TOKEN is not set");
   });
 });
 

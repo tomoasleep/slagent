@@ -56,6 +56,9 @@ DAEMON
       SIGINT. Inside COMMAND, SLAGENT_CHANNEL, SLAGENT_THREAD_TS, SLAGENT_USER,
       SLAGENT_SESSION_KEY and SLAGENT_PROFILE are set, so "slagent ask" and
       "slagent stream" there talk to the same thread.
+  slagent daemon stop             stop the daemon for this profile
+  slagent daemon restart          stop it and start it again in the background
+                                  (use after changing the config or updating slagent)
   slagent manifest [APP_NAME]     print a Slack app manifest for slagent
 
 PROFILES

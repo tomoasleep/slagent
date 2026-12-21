@@ -122,6 +122,12 @@ const main = async (argv: string[]): Promise<number> => {
     await send[command](rest);
     return EXIT.ok;
   }
+  if (command === "daemon" && (rest[0] === "stop" || rest[0] === "restart")) {
+    const { ensureDaemon, spawnDaemon, stopDaemon } = await import("./autostart.ts");
+    if (!(await stopDaemon(socketPath()))) console.error(`slagent: the daemon for ${socketPath()} is not running`);
+    if (rest[0] === "restart") await ensureDaemon(socketPath(), spawnDaemon);
+    return EXIT.ok;
+  }
   if (command === "daemon") {
     const { runDaemon } = await import("./daemon.ts");
     const { values } = parseArgs({ args: rest, options: { exec: { type: "string" } } });

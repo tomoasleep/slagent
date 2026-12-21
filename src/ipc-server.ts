@@ -62,15 +62,22 @@ export const startIpcServer = async ({
   questions,
   events,
   socketPath,
+  onShutdown,
 }: {
   questions: Questions;
   events: Events;
   socketPath: string;
+  onShutdown?: () => Promise<void>;
 }): Promise<IpcServer> => {
   if (await isLive(socketPath)) throw new Error(`a slagent daemon is already running on ${socketPath}`);
   rmSync(socketPath, { force: true });
 
   const server = createServer((req, res) => {
+    if (onShutdown && req.method === "POST" && req.url === "/shutdown") {
+      sendJson(res, 200, { ok: true });
+      res.once("finish", () => void onShutdown());
+      return;
+    }
     route(questions, events, req, res).catch((err: Error) => sendJson(res, 500, { error: err.message }));
   });
   server.requestTimeout = 0;
