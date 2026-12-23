@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import { spawn } from "node:child_process";
-import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -255,6 +255,70 @@ describe("slagent session / stream", () => {
   });
 });
 
+describe("slagent home / post update", () => {
+  const send = async (args: string[], env: Record<string, string> = {}) => {
+    const log = join(dir, "slack.log");
+    const result = await run(args, {
+      SLACK_BOT_TOKEN: "xoxb-test",
+      SLAGENT_CHANNEL: "",
+      SLAGENT_THREAD_TS: "",
+      NODE_OPTIONS: `--import=${join(import.meta.dirname, "fake-slack-fetch.mjs")}`,
+      FAKE_SLACK_LOG: log,
+      ...env,
+    });
+    const calls = existsSync(log)
+      ? readFileSync(log, "utf8").trim().split("\n").map((line) => JSON.parse(line))
+      : [];
+    return { ...result, calls };
+  };
+  const blocks = [{ type: "divider" }];
+  const blocksFile = () => {
+    const path = join(dir, "blocks.json");
+    writeFileSync(path, JSON.stringify(blocks));
+    return path;
+  };
+
+  test("home publish replaces the user's Home tab with the given blocks", async () => {
+    const { calls, exitCode } = await send(["home", "publish", "--user", "U1", "--blocks", blocksFile()]);
+
+    expect(exitCode).toBe(0);
+    expect(calls).toMatchObject([{ method: "views.publish", body: { user_id: "U1" } }]);
+    expect(JSON.parse(calls[0].body.view)).toEqual({ type: "home", blocks });
+  });
+
+  test("home publish needs --user and --blocks", async () => {
+    const [noUser, noBlocks] = await Promise.all([
+      send(["home", "publish", "--blocks", blocksFile()]),
+      send(["home", "publish", "--user", "U1"]),
+    ]);
+
+    expect(noUser).toMatchObject({ exitCode: 1, stderr: expect.stringContaining("--user") });
+    expect(noBlocks).toMatchObject({ exitCode: 1, stderr: expect.stringContaining("--blocks") });
+  });
+
+  test("post update replaces a posted message", async () => {
+    const { calls, exitCode } = await send(["post", "update", "--channel", "D1", "--ts", "1.2", "--blocks", blocksFile()]);
+
+    expect(exitCode).toBe(0);
+    expect(calls).toMatchObject([{ method: "chat.update", body: { channel: "D1", ts: "1.2" } }]);
+    expect(JSON.parse(calls[0].body.blocks)).toEqual(blocks);
+  });
+
+  test("post update with only text removes the old blocks", async () => {
+    const { calls } = await send(["post", "update", "--ts", "1.2", "--text", "done"], { SLAGENT_CHANNEL: "D1" });
+
+    expect(calls).toMatchObject([{ method: "chat.update", body: { channel: "D1", text: "done", blocks: "[]" } }]);
+  });
+
+  test("post update needs --ts", async () => {
+    const { exitCode, stderr, calls } = await send(["post", "update", "--channel", "D1", "--text", "done"]);
+
+    expect(exitCode).toBe(1);
+    expect(stderr).toContain("--ts");
+    expect(calls).toEqual([]);
+  });
+});
+
 describe("slagent events", () => {
   const dm = (text: string) => ({ type: "message", channel_type: "im", channel: "D1", user: "U_OK", text, ts: "1800.1" });
 
@@ -272,6 +336,48 @@ describe("slagent events", () => {
     ]);
     const after = await run(["events", "--since", String(lines[0].cursor)]);
     expect(after.stdout.split("\n").map((l) => JSON.parse(l).text)).toEqual(["second"]);
+  });
+
+  test("prints a block action with Slack's action as it is", async () => {
+    events.handleAction({
+      type: "block_actions",
+      user: { id: "U_OK" },
+      container: { type: "view" },
+      view: { type: "home" },
+      actions: [{ type: "button", action_id: "refresh", value: "all" }],
+    });
+
+    const { stdout } = await run(["events", "--since", "0"]);
+
+    expect(JSON.parse(stdout)).toEqual({
+      cursor: 1,
+      type: "action",
+      source: "home",
+      user: "U_OK",
+      action: { type: "button", action_id: "refresh", value: "all" },
+      at: expect.any(String),
+    });
+  });
+
+  test("prints where the message is for an action on a message", async () => {
+    events.handleAction({
+      type: "block_actions",
+      user: { id: "U_OK" },
+      container: { type: "message", channel_id: "D1", message_ts: "1800.2" },
+      message: { thread_ts: "1800.1" },
+      actions: [{ type: "button", action_id: "refresh" }],
+    });
+
+    const { stdout } = await run(["events", "--since", "0"]);
+
+    expect(JSON.parse(stdout)).toMatchObject({
+      type: "action",
+      source: "message",
+      channel: "D1",
+      thread_ts: "1800.1",
+      message_ts: "1800.2",
+      action: { action_id: "refresh" },
+    });
   });
 
   test("prints nothing when there is nothing new", async () => {
@@ -336,7 +442,7 @@ describe("slagent help", () => {
     const { stdout, exitCode } = await run([flag]);
 
     expect(exitCode).toBe(0);
-    for (const word of ["ask", "answer", "events", "session", "stream", "post", "daemon", "--profile", "EXIT CODES", "SLAGENT_THREAD_TS"]) {
+    for (const word of ["ask", "answer", "events", "session", "stream", "post", "post update", "home publish", "daemon", "--profile", "EXIT CODES", "SLAGENT_THREAD_TS"]) {
       expect(stdout).toContain(word);
     }
   });

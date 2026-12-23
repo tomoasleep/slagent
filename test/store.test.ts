@@ -1,4 +1,8 @@
-import { describe, expect, test } from "vitest";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
+import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import { Store } from "../src/store.ts";
 
 const newStore = () => new Store(":memory:");
@@ -95,7 +99,7 @@ describe("Store events", () => {
       { cursor: first.cursor, ...message, at: "2026-12-18T00:00:00.000Z" },
       { cursor: second.cursor, ...message, text: "again", at: "2026-12-18T00:00:01.000Z" },
     ]);
-    expect(store.listEvents(first.cursor).map((e) => e.text)).toEqual(["again"]);
+    expect(store.listEvents(first.cursor)).toMatchObject([{ text: "again" }]);
   });
 
   test("an event without text keeps text out of the output", () => {
@@ -103,6 +107,76 @@ describe("Store events", () => {
     store.addEvent({ type: "stopped", channel: "D1", threadTs: "1717.1", user: "U1" });
 
     expect(store.listEvents(0)[0]).not.toHaveProperty("text");
+  });
+});
+
+describe("Store action events", () => {
+  test("keeps the action and leaves out the places a Home tab does not have", () => {
+    const store = newStore();
+    const event = { type: "action" as const, source: "home" as const, user: "U1", action: { action_id: "refresh" } };
+    const { cursor } = store.addEvent(event, new Date("2026-12-18T00:00:00Z"));
+
+    expect(store.listEvents(0)).toEqual([{ cursor, ...event, at: "2026-12-18T00:00:00.000Z" }]);
+  });
+
+  test("keeps where a clicked message is", () => {
+    const store = newStore();
+    const event = {
+      type: "action" as const,
+      source: "message" as const,
+      channel: "D1",
+      threadTs: "1.1",
+      messageTs: "1.2",
+      user: "U1",
+      action: { action_id: "refresh" },
+    };
+    store.addEvent(event);
+
+    expect(store.listEvents(0)[0]).toMatchObject(event);
+  });
+});
+
+describe("Store opened on a database from before action events", () => {
+  let dir: string;
+  let path: string;
+  beforeEach(() => {
+    dir = mkdtempSync(join(tmpdir(), "slagent-store-"));
+    path = join(dir, "slagent.sqlite");
+    const db = new DatabaseSync(path);
+    db.exec(`
+      CREATE TABLE events (
+        cursor INTEGER PRIMARY KEY AUTOINCREMENT,
+        type TEXT NOT NULL,
+        channel TEXT NOT NULL,
+        thread_ts TEXT NOT NULL,
+        user TEXT NOT NULL,
+        text TEXT,
+        at TEXT NOT NULL
+      );
+      INSERT INTO events (type, channel, thread_ts, user, text, at)
+        VALUES ('message', 'D1', '1.1', 'U1', 'hi', '2026-12-18T00:00:00.000Z'),
+               ('message', 'D1', '1.1', 'U1', 'deleted', '2026-12-18T00:00:01.000Z');
+      DELETE FROM events WHERE text = 'deleted';
+    `);
+    db.close();
+  });
+  afterEach(() => rmSync(dir, { recursive: true, force: true }));
+
+  test("keeps the recorded events and never reuses a cursor", () => {
+    const store = new Store(path);
+    const { cursor } = store.addEvent({ type: "action", source: "home", user: "U1", action: { action_id: "refresh" } });
+
+    expect(cursor).toBe(3);
+    expect(store.listEvents(0)).toMatchObject([
+      { cursor: 1, type: "message", channel: "D1", threadTs: "1.1", text: "hi" },
+      { cursor: 3, type: "action", source: "home" },
+    ]);
+  });
+
+  test("can be opened again", () => {
+    new Store(path);
+
+    expect(new Store(path).listEvents(0)).toHaveLength(1);
   });
 });
 

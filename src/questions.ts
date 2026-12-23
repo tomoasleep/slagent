@@ -26,12 +26,22 @@ interface QuestionSpec {
   answerAction?: string;
 }
 
+export interface BlockAction {
+  type?: string;
+  block_id?: string;
+  action_id?: string;
+  value?: string;
+  selected_option?: { value?: string };
+}
+
 export interface BlockActionsPayload {
   type: "block_actions";
   user: { id: string };
   trigger_id?: string;
-  container?: { message_ts?: string; channel_id?: string };
-  actions: { block_id?: string; action_id?: string; value?: string; selected_option?: { value?: string } }[];
+  container?: { type?: string; message_ts?: string; channel_id?: string };
+  view?: { type?: string };
+  message?: { thread_ts?: string };
+  actions: BlockAction[];
 }
 
 export interface ViewSubmissionPayload {
@@ -121,17 +131,20 @@ export class Questions {
     return this.get(id);
   }
 
-  async handleInteraction(payload: InteractivePayload): Promise<void> {
-    if (payload.type === "block_actions") await this.handleBlockActions(payload as BlockActionsPayload);
+  async handleInteraction(payload: InteractivePayload): Promise<boolean> {
+    if (payload.type === "block_actions") return this.handleBlockActions(payload as BlockActionsPayload);
     if (payload.type === "view_submission") await this.handleViewSubmission(payload as ViewSubmissionPayload);
+    return true;
   }
 
-  private async handleBlockActions(payload: BlockActionsPayload): Promise<void> {
+  private async handleBlockActions(payload: BlockActionsPayload): Promise<boolean> {
     const action = payload.actions[0];
-    if (!action) return;
-    if (!action.block_id?.startsWith(BLOCK_ID_PREFIX)) return this.handleCustomBlockAction(payload, action);
+    if (!action?.block_id?.startsWith(BLOCK_ID_PREFIX)) return this.handleCustomBlockAction(payload, action);
+    await this.handleOwnBlockAction(payload, action, action.block_id.slice(BLOCK_ID_PREFIX.length));
+    return true;
+  }
 
-    const id = action.block_id.slice(BLOCK_ID_PREFIX.length);
+  private async handleOwnBlockAction(payload: BlockActionsPayload, action: BlockAction, id: string): Promise<void> {
     const question = this.get(id);
     if (!question || question.status !== "pending" || !this.canAnswer(question, payload.user.id)) return;
 
@@ -144,16 +157,19 @@ export class Questions {
 
   private async handleCustomBlockAction(
     payload: BlockActionsPayload,
-    action: BlockActionsPayload["actions"][number],
-  ): Promise<void> {
+    action: BlockAction | undefined,
+  ): Promise<boolean> {
     const { channel_id: channel, message_ts: messageTs } = payload.container ?? {};
-    if (!channel || !messageTs) return;
+    if (!action || !channel || !messageTs) return false;
     const question = this.store.getQuestionByMessage(channel, messageTs);
-    if (question?.kind !== "blocks" || !this.canAnswer(question, payload.user.id)) return;
-    if (action.action_id !== (question.spec as QuestionSpec).answerAction) return;
+    if (question?.kind !== "blocks") return false;
+    if (action.action_id !== (question.spec as QuestionSpec).answerAction) return false;
 
     const value = action.value ?? action.selected_option?.value;
-    if (value !== undefined) await this.answer(question.id, payload.user.id, value, `*${value}*`);
+    if (value !== undefined && this.canAnswer(question, payload.user.id)) {
+      await this.answer(question.id, payload.user.id, value, `*${value}*`);
+    }
+    return true;
   }
 
   private async handleViewSubmission(payload: ViewSubmissionPayload): Promise<void> {

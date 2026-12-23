@@ -48,6 +48,18 @@ long-running-command 2>&1 | slagent stream --status active
 
 `stream` turns stdin into one live-updating reply in the thread. Outside `--exec`, start a thread first with `slagent session start --channel U... --title "..."` and export the `channel` and `thread_ts` it prints as `SLAGENT_CHANNEL` and `SLAGENT_THREAD_TS`.
 
+## Keep something on screen
+
+To show state that changes, build Block Kit yourself and replace it in place instead of posting again. Neither command needs the daemon.
+
+```bash
+slagent post --channel U... --blocks blocks.json       # prints {"channel":"D...","ts":"..."}
+slagent post update --channel D... --ts TS --blocks blocks.json
+slagent home publish --user U... --blocks blocks.json   # replaces that user's whole Home tab
+```
+
+Clicks on buttons in those blocks arrive in `slagent events` as `"type":"action"`; pick yours by `.action.action_id`.
+
 ## Good manners
 
 - Ask one clear question per message, with the choices the user would actually pick. Put the context they need to decide in `--text`.

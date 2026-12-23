@@ -322,5 +322,31 @@ describe("Questions with custom blocks", () => {
 
     expect(questions.get(id)?.status).toBe("pending");
   });
-});
 
+  test("claims the answer action, even from a user who may not answer", async () => {
+    const { questions } = setup();
+    await askBlocks(questions);
+
+    expect(await act(questions, "U_STRANGER", { action_id: "env", value: "staging" })).toBe(true);
+    expect(await act(questions, "U_OK", { action_id: "env", value: "staging" })).toBe(true);
+  });
+
+  test("leaves other actions to the events", async () => {
+    const { questions } = setup();
+    await askBlocks(questions);
+
+    expect(await act(questions, "U_OK", { action_id: "help", value: "help" })).toBe(false);
+  });
+
+  test("leaves actions on messages it did not post to the events", async () => {
+    const { questions } = setup();
+
+    expect(await act(questions, "U_OK", { action_id: "refresh" })).toBe(false);
+  });
+
+  test("claims buttons slagent made even when the question is gone", async () => {
+    const { questions } = setup();
+
+    expect(await act(questions, "U_OK", { block_id: "slagent:q_gone", action_id: "choice_0", value: "yes" })).toBe(true);
+  });
+});

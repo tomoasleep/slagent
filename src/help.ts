@@ -28,10 +28,18 @@ ASK A HUMAN (starts the daemon if it is not running)
 
 READ WHAT PEOPLE SEND (starts the daemon if it is not running)
   slagent events [--since CURSOR] [--follow]
-      Prints DMs and mentions from allowed users, and stop-button presses, as JSON
-      lines: {"cursor":3,"type":"message"|"stopped","channel":"D...","thread_ts":"...",
-      "user":"U...","text":"...","at":"..."}. Pass the last cursor to --since to get
-      only newer events. --follow keeps printing new events.
+      Prints DMs and mentions from allowed users, stop-button presses, and Block Kit
+      actions, as JSON lines: {"cursor":3,"type":"message"|"stopped","channel":"D...",
+      "thread_ts":"...","user":"U...","text":"...","at":"..."}. Pass the last cursor
+      to --since to get only newer events. --follow keeps printing new events.
+
+      An action is a click or selection in blocks you posted or published, except one
+      that answers an "ask":
+        {"cursor":4,"type":"action","source":"home"|"message","user":"U...",
+         "action":{"type":"button","action_id":"...","block_id":"...","value":"..."},"at":"..."}
+      "action" is what Slack sent, unchanged. With source "message", channel and
+      message_ts are set too, and thread_ts if the message is in a thread. Every reader
+      gets every event, so pick yours by action_id or block_id.
 
 SEND TO AN AGENT SESSION (bot token only, no daemon)
   slagent session start --title TITLE [--channel C|U] [--user U]
@@ -44,6 +52,14 @@ SEND TO AN AGENT SESSION (bot token only, no daemon)
       Posts a message and prints {"channel":"...","ts":"..."}.
   These take --channel and --thread, defaulting to SLAGENT_CHANNEL and
   SLAGENT_THREAD_TS.
+
+UPDATE WHAT IS SHOWN (bot token only, no daemon)
+  slagent post update --ts TS [--channel C|D] (--text TEXT | --blocks FILE|-)
+      Replaces a message slagent posted. Take the channel and ts from the output of
+      "post": a user ID does not work as the channel here.
+  slagent home publish --user U --blocks FILE|-
+      Replaces the whole Home tab of the app for that user. The Home tab must be
+      enabled in the app's settings ("slagent manifest" enables it for a new app).
 
 DAEMON
   slagent daemon [--exec COMMAND]

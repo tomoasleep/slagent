@@ -62,7 +62,38 @@ export const stream = async (argv: string[]) => {
   await streamText(webApi(), target, process.stdin, { status: values.status });
 };
 
+export const home = async (argv: string[]) => {
+  const [sub, ...rest] = argv;
+  if (sub !== "publish") throw new Error("usage: slagent home publish --user U --blocks FILE|-");
+  const { values } = parseArgs({ args: rest, options: { user: { type: "string" }, blocks: { type: "string" } } });
+  if (!values.user) throw new Error("--user is required");
+  if (values.blocks === undefined) throw new Error("--blocks is required");
+  await webApi().publishHome({ user: values.user, blocks: await readBlocks(values.blocks) });
+};
+
+const updatePost = async (argv: string[]) => {
+  const { values } = parseArgs({
+    args: argv,
+    options: {
+      channel: targetOptions.channel,
+      ts: { type: "string" },
+      text: { type: "string" },
+      blocks: { type: "string" },
+    },
+  });
+  if (!values.channel) throw new Error("--channel is required (or set SLAGENT_CHANNEL)");
+  if (!values.ts) throw new Error("--ts is required");
+  if (values.text === undefined && values.blocks === undefined) throw new Error("--text or --blocks is required");
+  await webApi().updateMessage({
+    channel: values.channel,
+    ts: values.ts,
+    text: values.text ?? "",
+    blocks: values.blocks === undefined ? [] : await readBlocks(values.blocks),
+  });
+};
+
 export const post = async (argv: string[]) => {
+  if (argv[0] === "update") return updatePost(argv.slice(1));
   const { values } = parseArgs({
     args: argv,
     options: { ...targetOptions, text: { type: "string" }, blocks: { type: "string" } },

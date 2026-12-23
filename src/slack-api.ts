@@ -54,6 +54,10 @@ export class WebSlackApi implements SlackApi, SessionApi {
     await this.client.views.open({ trigger_id: args.triggerId, view: args.view as never });
   }
 
+  async publishHome(args: { user: string; blocks: unknown[] }) {
+    await this.client.views.publish({ user_id: args.user, view: { type: "home", blocks: args.blocks as never } });
+  }
+
   async setSessionStatus(args: { channel: string; threadTs: string; status: string; title?: string; initiator?: string }) {
     await this.client.agents.sessions.setStatus({
       channel_id: args.channel,

@@ -47,7 +47,7 @@ interface QuestionRow {
   expires_at: string | null;
 }
 
-export interface AgentEvent {
+export interface ThreadEvent {
   type: "message" | "stopped";
   channel: string;
   threadTs: string;
@@ -55,20 +55,45 @@ export interface AgentEvent {
   text?: string;
 }
 
-export interface StoredEvent extends AgentEvent {
-  cursor: number;
-  at: string;
+export interface ActionEvent {
+  type: "action";
+  source: "home" | "message";
+  channel?: string;
+  threadTs?: string;
+  messageTs?: string;
+  user: string;
+  action: Record<string, unknown>;
 }
+
+export type AgentEvent = ThreadEvent | ActionEvent;
+
+export type StoredEvent = AgentEvent & { cursor: number; at: string };
 
 interface EventRow {
   cursor: number;
   type: AgentEvent["type"];
-  channel: string;
-  thread_ts: string;
+  source: string | null;
+  channel: string | null;
+  thread_ts: string | null;
+  message_ts: string | null;
   user: string;
   text: string | null;
+  action: string | null;
   at: string;
 }
+
+const EVENTS_COLUMNS = `
+  cursor INTEGER PRIMARY KEY AUTOINCREMENT,
+  type TEXT NOT NULL,
+  source TEXT,
+  channel TEXT,
+  thread_ts TEXT,
+  message_ts TEXT,
+  user TEXT NOT NULL,
+  text TEXT,
+  action TEXT,
+  at TEXT NOT NULL
+`;
 
 export class Store {
   private db: DatabaseSync;
@@ -91,15 +116,24 @@ export class Store {
         expires_at TEXT,
         answered_at TEXT
       );
-      CREATE TABLE IF NOT EXISTS events (
-        cursor INTEGER PRIMARY KEY AUTOINCREMENT,
-        type TEXT NOT NULL,
-        channel TEXT NOT NULL,
-        thread_ts TEXT NOT NULL,
-        user TEXT NOT NULL,
-        text TEXT,
-        at TEXT NOT NULL
-      );
+      CREATE TABLE IF NOT EXISTS events (${EVENTS_COLUMNS});
+    `);
+    this.migrateEvents();
+  }
+
+  private migrateEvents(): void {
+    const columns = this.db.prepare("PRAGMA table_info(events)").all() as { name: string }[];
+    if (columns.some(({ name }) => name === "action")) return;
+    this.db.exec(`
+      BEGIN IMMEDIATE;
+      CREATE TABLE new_events (${EVENTS_COLUMNS});
+      INSERT INTO new_events (cursor, type, channel, thread_ts, user, text, at)
+        SELECT cursor, type, channel, thread_ts, user, text, at FROM events;
+      DELETE FROM sqlite_sequence WHERE name = 'new_events';
+      INSERT INTO sqlite_sequence (name, seq) SELECT 'new_events', seq FROM sqlite_sequence WHERE name = 'events';
+      DROP TABLE events;
+      ALTER TABLE new_events RENAME TO events;
+      COMMIT;
     `);
   }
 
@@ -185,15 +219,17 @@ export class Store {
   addEvent(event: AgentEvent, now = new Date()): { cursor: number } {
     const result = this.db
       .prepare(
-        `INSERT INTO events (type, channel, thread_ts, user, text, at)
-         VALUES ($type, $channel, $threadTs, $user, $text, $at)`,
+        `INSERT INTO events (type, source, channel, thread_ts, message_ts, user, text, action, at)
+         VALUES ($type, $source, $channel, $threadTs, $messageTs, $user, $text, $action, $at)`,
       )
       .run({
-        type: event.type,
-        channel: event.channel,
-        threadTs: event.threadTs,
-        user: event.user,
-        text: event.text ?? null,
+        source: null,
+        messageTs: null,
+        text: null,
+        ...event,
+        channel: event.channel ?? null,
+        threadTs: event.threadTs ?? null,
+        action: event.type === "action" ? JSON.stringify(event.action) : null,
         at: now.toISOString(),
       });
     return { cursor: Number(result.lastInsertRowid) };
@@ -208,16 +244,22 @@ export class Store {
     const rows = this.db
       .prepare("SELECT * FROM events WHERE cursor > $since ORDER BY cursor LIMIT $limit")
       .all({ since, limit }) as unknown as EventRow[];
-    return rows.map((row) => ({
-      cursor: row.cursor,
-      type: row.type,
-      channel: row.channel,
-      threadTs: row.thread_ts,
-      user: row.user,
-      ...(row.text === null ? {} : { text: row.text }),
-      at: row.at,
-    }));
+    return rows.map(toStoredEvent);
   }
 }
 
 const isExpired = (expiresAt: string | null, now: Date) => expiresAt !== null && expiresAt <= now.toISOString();
+
+const toStoredEvent = (row: EventRow) =>
+  ({
+    cursor: row.cursor,
+    type: row.type,
+    ...(row.source === null ? {} : { source: row.source }),
+    ...(row.channel === null ? {} : { channel: row.channel }),
+    ...(row.thread_ts === null ? {} : { threadTs: row.thread_ts }),
+    ...(row.message_ts === null ? {} : { messageTs: row.message_ts }),
+    user: row.user,
+    ...(row.text === null ? {} : { text: row.text }),
+    ...(row.action === null ? {} : { action: JSON.parse(row.action) }),
+    at: row.at,
+  }) as StoredEvent;

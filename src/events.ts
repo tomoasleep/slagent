@@ -1,4 +1,5 @@
-import type { AgentEvent, StoredEvent, Store } from "./store.ts";
+import type { BlockActionsPayload } from "./questions.ts";
+import type { ActionEvent, AgentEvent, StoredEvent, Store, ThreadEvent } from "./store.ts";
 
 export interface SlackEvent {
   type?: string;
@@ -12,7 +13,7 @@ export interface SlackEvent {
   thread_ts?: string;
 }
 
-export const toAgentEvent = (event: SlackEvent): AgentEvent | undefined => {
+export const toAgentEvent = (event: SlackEvent): ThreadEvent | undefined => {
   if (!event.channel || !event.user) return undefined;
   if (event.type === "agent_session_stopped") {
     if (!event.thread_ts) return undefined;
@@ -23,6 +24,16 @@ export const toAgentEvent = (event: SlackEvent): AgentEvent | undefined => {
   const threadTs = event.thread_ts ?? event.ts;
   if (!threadTs) return undefined;
   return { type: "message", channel: event.channel, threadTs, user: event.user, text: event.text ?? "" };
+};
+
+export const toActionEvent = (payload: BlockActionsPayload): ActionEvent | undefined => {
+  const action = payload.actions[0];
+  if (!action) return undefined;
+  const clicked = { user: payload.user.id, action: { ...action } };
+  if (payload.view?.type === "home") return { type: "action", source: "home", ...clicked };
+  const { channel_id: channel, message_ts: messageTs } = payload.container ?? {};
+  if (!channel || !messageTs) return undefined;
+  return { type: "action", source: "message", channel, threadTs: payload.message?.thread_ts, messageTs, ...clicked };
 };
 
 export class Events {
@@ -36,7 +47,14 @@ export class Events {
   }
 
   handle(raw: SlackEvent): void {
-    const event = toAgentEvent(raw);
+    this.record(toAgentEvent(raw));
+  }
+
+  handleAction(payload: BlockActionsPayload): void {
+    this.record(toActionEvent(payload));
+  }
+
+  private record(event: AgentEvent | undefined): void {
     if (!event || !this.allowedUsers.has(event.user)) return;
     const { cursor } = this.store.addEvent(event);
     const stored = this.store.listEvents(cursor - 1, 1)[0];

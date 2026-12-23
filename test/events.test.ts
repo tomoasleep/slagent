@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import { Events, toAgentEvent } from "../src/events.ts";
+import { Events, toActionEvent, toAgentEvent } from "../src/events.ts";
 import { Store } from "../src/store.ts";
 
 const dm = { type: "message", channel_type: "im", channel: "D1", user: "U1", text: "hi", ts: "1800.1" };
@@ -35,6 +35,44 @@ describe("toAgentEvent", () => {
   });
 });
 
+const homeClick = {
+  type: "block_actions" as const,
+  user: { id: "U1" },
+  container: { type: "view" },
+  view: { type: "home" },
+  actions: [{ type: "button", action_id: "refresh", block_id: "progress", value: "all" }],
+};
+const messageClick = {
+  ...homeClick,
+  container: { type: "message", channel_id: "D1", message_ts: "1800.2" },
+  view: undefined,
+  message: { thread_ts: "1800.1" },
+};
+
+describe("toActionEvent", () => {
+  test("a click on the Home tab keeps Slack's action as it is", () => {
+    expect(toActionEvent(homeClick)).toEqual({
+      type: "action",
+      source: "home",
+      user: "U1",
+      action: { type: "button", action_id: "refresh", block_id: "progress", value: "all" },
+    });
+  });
+
+  test("a click on a message says where the message is", () => {
+    expect(toActionEvent(messageClick)).toMatchObject({
+      source: "message",
+      channel: "D1",
+      threadTs: "1800.1",
+      messageTs: "1800.2",
+    });
+  });
+
+  test("a click inside a modal is not an event", () => {
+    expect(toActionEvent({ ...homeClick, view: { type: "modal" } })).toBeUndefined();
+  });
+});
+
 describe("Events", () => {
   const setup = () => new Events({ store: new Store(":memory:"), allowedUsers: ["U1"] });
 
@@ -47,14 +85,23 @@ describe("Events", () => {
     expect(events.list(0).map((e) => e.user)).toEqual(["U1"]);
   });
 
+  test("records actions from allowed users and ignores the rest", () => {
+    const events = setup();
+
+    events.handleAction(homeClick);
+    events.handleAction({ ...homeClick, user: { id: "U_STRANGER" } });
+
+    expect(events.list(0)).toMatchObject([{ type: "action", source: "home", user: "U1" }]);
+  });
+
   test("subscribers see each recorded event", () => {
     const events = setup();
     const seen: string[] = [];
-    events.subscribe((e) => seen.push(e.text ?? ""));
+    events.subscribe((e) => seen.push(e.type));
 
     events.handle(dm);
 
-    expect(seen).toEqual(["hi"]);
+    expect(seen).toEqual(["message"]);
   });
 
   test("wait returns as soon as an event arrives", async () => {
@@ -63,7 +110,7 @@ describe("Events", () => {
 
     events.handle(dm);
 
-    expect((await waiting).map((e) => e.text)).toEqual(["hi"]);
+    expect(await waiting).toMatchObject([{ text: "hi" }]);
   });
 
   test("wait returns events already recorded without waiting", async () => {

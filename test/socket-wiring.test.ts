@@ -13,10 +13,11 @@ class FakeSocketSource implements SocketSource {
   }
 }
 
-const setup = (handleInteraction: (p: unknown) => Promise<void> = async () => {}) => {
+const setup = (handleInteraction: (p: unknown) => Promise<boolean> = async () => true) => {
   const source = new FakeSocketSource();
   const interactions: unknown[] = [];
   const events: unknown[] = [];
+  const actions: unknown[] = [];
   const errors: unknown[] = [];
   wireSocket(
     source,
@@ -24,14 +25,14 @@ const setup = (handleInteraction: (p: unknown) => Promise<void> = async () => {}
       questions: {
         handleInteraction: async (p) => {
           interactions.push(p);
-          await handleInteraction(p);
+          return handleInteraction(p);
         },
       },
-      events: { handle: (e) => void events.push(e) },
+      events: { handle: (e) => void events.push(e), handleAction: (p) => void actions.push(p) },
     },
     (err) => errors.push(err),
   );
-  return { source, interactions, events, errors };
+  return { source, interactions, events, actions, errors };
 };
 
 describe("wireSocket", () => {
@@ -43,6 +44,22 @@ describe("wireSocket", () => {
 
     expect(acks).toHaveLength(1);
     expect(interactions).toEqual([{ type: "block_actions" }]);
+  });
+
+  test("hands a block action no question claimed to the events", async () => {
+    const { source, actions } = setup(async () => false);
+
+    await source.deliver("interactive", { type: "block_actions" }).done;
+
+    expect(actions).toEqual([{ type: "block_actions" }]);
+  });
+
+  test("keeps a block action claimed by a question out of the events", async () => {
+    const { source, actions } = setup(async () => true);
+
+    await source.deliver("interactive", { type: "block_actions" }).done;
+
+    expect(actions).toEqual([]);
   });
 
   test("acks Events API envelopes and hands the inner event to the events", async () => {

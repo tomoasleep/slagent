@@ -117,7 +117,7 @@ const main = async (argv: string[]): Promise<number> => {
     console.log(JSON.stringify(manifest(rest[0] ?? "slagent"), null, 2));
     return EXIT.ok;
   }
-  if (command === "session" || command === "stream" || command === "post") {
+  if (command === "session" || command === "stream" || command === "post" || command === "home") {
     const send = await import("./send-commands.ts");
     await send[command](rest);
     return EXIT.ok;

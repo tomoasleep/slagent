@@ -1,10 +1,10 @@
 import { afterEach, describe, expect, test } from "vitest";
 import { ExecRunner } from "../src/exec-runner.ts";
-import type { StoredEvent } from "../src/store.ts";
+import type { StoredEvent, ThreadEvent } from "../src/store.ts";
 import { FakeSessionApi } from "./fake-session-api.ts";
 
 let cursor = 0;
-const message = (text: string, threadTs = "1800.1"): StoredEvent => ({
+const message = (text: string, threadTs = "1800.1"): ThreadEvent & StoredEvent => ({
   cursor: ++cursor,
   type: "message",
   channel: "D1",
@@ -73,6 +73,15 @@ describe("ExecRunner", () => {
       if (before === undefined) delete process.env.SLAGENT_PROFILE;
       else process.env.SLAGENT_PROFILE = before;
     }
+  });
+
+  test("does not run the command for a block action", async () => {
+    const { api, runner } = setup("cat");
+
+    runner.handle({ cursor: ++cursor, type: "action", source: "home", user: "U1", action: {}, at: new Date().toISOString() });
+    await runner.idle();
+
+    expect(api.calls).toEqual([]);
   });
 
   test("queues a message that arrives while the same thread is running", async () => {

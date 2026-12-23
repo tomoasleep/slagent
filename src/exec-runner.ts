@@ -1,6 +1,6 @@
 import { type ChildProcess, spawn } from "node:child_process";
 import type { SessionApi } from "./slack-api.ts";
-import type { StoredEvent } from "./store.ts";
+import type { StoredEvent, ThreadEvent } from "./store.ts";
 import { streamText } from "./stream.ts";
 
 const TITLE_LENGTH = 50;
@@ -32,6 +32,7 @@ export class ExecRunner {
   }
 
   handle(event: StoredEvent): void {
+    if (event.type === "action") return;
     const key = `${event.channel}:${event.threadTs}`;
     if (event.type === "stopped") {
       const pid = this.children.get(key)?.pid;
@@ -74,7 +75,7 @@ export class ExecRunner {
     while (this.chains.size > 0) await Promise.all(this.chains.values());
   }
 
-  private async run(key: string, event: StoredEvent): Promise<void> {
+  private async run(key: string, event: ThreadEvent): Promise<void> {
     const target = { channel: event.channel, threadTs: event.threadTs };
     const text = event.text ?? "";
     await this.api.setSessionStatus({

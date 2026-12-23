@@ -53,7 +53,7 @@ To ask with your own Block Kit, pass `--blocks <file|->` (an array of blocks, or
 slagent ask --channel C123 --text "Pick an environment" --blocks blocks.json --answer-action env --wait
 ```
 
-The answer value is the button's `value` or the selected option's `value`. Other actions in the message are ignored. Answered, expired, and cancelled questions and events older than 30 days are deleted by the daemon.
+The answer value is the button's `value` or the selected option's `value`. Other actions in the message go to [`slagent events`](#events). Answered, expired, and cancelled questions and events older than 30 days are deleted by the daemon.
 
 Each `answer` command prints one line of JSON:
 
@@ -88,9 +88,20 @@ slagent post --text "Build finished"     # prints {"channel":"D...","ts":"..."};
 
 `stream` sends stdin line by line as one streaming reply, batching lines that arrive within 0.5 seconds. Slack ends a stream after 10 minutes, so a longer stream is reopened in the same thread every 9 minutes.
 
+### Updating a message or the Home tab
+
+These commands also need only the bot token. Both replace everything that was there with the blocks you pass, so slagent does not need to know what they show.
+
+```bash
+slagent post update --channel D123 --ts 1717.12 --blocks blocks.json   # channel and ts from the output of `post`
+slagent home publish --user U012ABCDEF --blocks blocks.json            # the app's Home tab for that user
+```
+
+The Home tab must be enabled for the app. `slagent manifest` enables it for a new app; for an existing app, turn it on under **App Home > Show Tabs** in the app's settings.
+
 ### Events
 
-`slagent events` prints messages sent to the agent (DMs and mentions from `allowed_users`) and stop-button presses as JSON lines. Each line has a `cursor`; pass the last one to `--since` to read only newer events.
+`slagent events` prints messages sent to the agent (DMs and mentions from `allowed_users`), stop-button presses, and Block Kit actions as JSON lines. Each line has a `cursor`; pass the last one to `--since` to read only newer events.
 
 ```bash
 slagent events --since 0      # everything recorded so far
@@ -101,7 +112,22 @@ slagent events --follow       # new events as they arrive
 {"cursor":3,"type":"message","channel":"D123","thread_ts":"1717.12","user":"U012ABCDEF","text":"hi","at":"..."}
 ```
 
-`type` is `message` or `stopped`. Events are delivered only while the daemon is running.
+`type` is `message`, `stopped`, or `action`. Events are delivered only while the daemon is running.
+
+An `action` is a click or selection by one of `allowed_users` in blocks you sent with `post` or `home publish`. Answers to `ask` are not included.
+
+```json
+{"cursor":4,"type":"action","source":"home","user":"U012ABCDEF","action":{"type":"button","action_id":"refresh","block_id":"progress","value":"all"},"at":"..."}
+```
+
+`action` is what Slack sent, unchanged. `source` is `home` or `message`; for a message, `channel` and `message_ts` are set too, and `thread_ts` if it is in a thread. Every reader gets every event, so pick yours by `action_id` or `block_id`:
+
+```bash
+slagent events --follow | jq --unbuffered -c 'select(.action.action_id == "refresh")' |
+  while read -r _; do ./render.sh | slagent home publish --user U012ABCDEF --blocks -; done
+```
+
+`daemon --exec` does not run for actions.
 
 ### Running a command for each message
 

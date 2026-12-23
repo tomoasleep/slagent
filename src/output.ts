@@ -11,9 +11,12 @@ export const toOutput = (q: Question) => ({
 export const toEventOutput = (e: StoredEvent) => ({
   cursor: e.cursor,
   type: e.type,
-  channel: e.channel,
-  thread_ts: e.threadTs,
+  ...(e.type === "action" ? { source: e.source } : {}),
+  ...(e.channel === undefined ? {} : { channel: e.channel }),
+  ...(e.threadTs === undefined ? {} : { thread_ts: e.threadTs }),
+  ...(e.type === "action" && e.messageTs !== undefined ? { message_ts: e.messageTs } : {}),
   user: e.user,
-  ...(e.text === undefined ? {} : { text: e.text }),
+  ...(e.type === "action" ? { action: e.action } : {}),
+  ...(e.type !== "action" && e.text !== undefined ? { text: e.text } : {}),
   at: e.at,
 });
